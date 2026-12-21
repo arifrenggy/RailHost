@@ -763,12 +763,14 @@ object Engine {
         // existing Ubuntu heals on update without being re-downloaded.
         runCatching {
             synchronized(this) {
-                val inherited = linkedSetOf(android.os.Process.myGid())
+                val inherited = linkedSetOf<Int>()
                 File("/proc/self/status").readLines()
-                    .firstOrNull { it.startsWith("Groups:") }
-                    ?.substringAfter(':')?.trim()?.split(Regex("\\s+"))
-                    ?.mapNotNull { it.toIntOrNull() }
-                    ?.let { inherited.addAll(it) }
+                    .filter { it.startsWith("Gid:") || it.startsWith("Groups:") }
+                    .forEach { line ->
+                        line.substringAfter(':').trim().split(Regex("\\s+"))
+                            .mapNotNull { it.toIntOrNull() }
+                            .let { inherited.addAll(it) }
+                    }
                 val groupFile = File(root, "etc/group")
                 val existing = if (groupFile.exists()) groupFile.readText() else ""
                 val knownGids = mutableSetOf<Int>()
