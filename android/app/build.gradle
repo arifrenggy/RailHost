@@ -1,0 +1,55 @@
+plugins {
+    id "com.android.application"
+    id "org.jetbrains.kotlin.android"
+    id "dev.flutter.flutter-gradle-plugin"
+}
+android {
+    namespace = "com.railhost.arifrenggy"
+    compileSdk = 35
+    ndkVersion = "27.2.12479018"
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = "17" }
+    defaultConfig {
+        applicationId = "com.railhost.arifrenggy"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+        // ABI selection is via --split-per-abi --target-platform android-arm64;
+        // ndk abiFilters conflicts with splits and must not be set.
+    }
+    packagingOptions { jniLibs { useLegacyPackaging = true } }
+    // Stable signing: CI decodes the RailHost keystore from GitHub secrets
+    // into android/app/railhost.jks (never committed). Every APK then has
+    // the same signature, so Android installs updates directly over the
+    // previous version and app data (Ubuntu rootfs) is preserved. Without
+    // the keystore (local dev), fall back to the debug key.
+    signingConfigs {
+        railhost {
+            def ks = file("railhost.jks")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = System.getenv("RAILHOST_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("RAILHOST_KEY_ALIAS") ?: "railhost"
+                keyPassword = System.getenv("RAILHOST_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (file("railhost.jks").exists()) signingConfig = signingConfigs.railhost
+        }
+        release {
+            signingConfig = file("railhost.jks").exists() ? signingConfigs.railhost : signingConfigs.debug
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+    }
+}
+flutter { source = "../.." }
+
+dependencies {
+    // Termux terminal-emulator + terminal-view (Apache-2.0), real PTY.
+    implementation "com.github.termux.termux-app:terminal-view:v0.118.0"
+}
