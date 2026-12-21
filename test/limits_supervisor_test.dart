@@ -172,6 +172,8 @@ void main() {
         restart: 'Never', desiredRunning: true);
     store.services.add(t);
     store.running[t.id] = false;
+    s.desiredRunning = false;
+    startedIds.clear();
     exitCode = 1;
     await store.superviseServices(
         now: DateTime.fromMillisecondsSinceEpoch(6000000));
