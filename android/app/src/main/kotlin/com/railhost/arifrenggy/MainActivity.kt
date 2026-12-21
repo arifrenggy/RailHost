@@ -754,6 +754,50 @@ object Engine {
                 nsswitch.writeText(lines.joinToString("\n") + "\n")
             }
         }
+        // Android supplementary groups are inherited by the PRoot child
+        // even though -0 fakes uid/gid 0. Ubuntu has no names for those
+        // Android GIDs (for example 3003 inet and the per-app groups), so
+        // login shell startup printed "groups: cannot find name for
+        // group ID ..." before the prompt. Give every inherited GID a
+        // harmless /etc/group entry. This runs on every prepare, so an
+        // existing Ubuntu heals on update without being re-downloaded.
+        runCatching {
+            synchronized(this) {
+                val inherited = linkedSetOf(android.os.Process.myGid())
+                File("/proc/self/status").readLines()
+                    .firstOrNull { it.startsWith("Groups:") }
+                    ?.substringAfter(':')?.trim()?.split(Regex("\\s+"))
+                    ?.mapNotNull { it.toIntOrNull() }
+                    ?.let { inherited.addAll(it) }
+                val groupFile = File(root, "etc/group")
+                val existing = if (groupFile.exists()) groupFile.readText() else ""
+                val knownGids = mutableSetOf<Int>()
+                val knownNames = mutableSetOf<String>()
+                existing.lineSequence().forEach { line ->
+                    val parts = line.split(':')
+                    if (parts.size >= 3) {
+                        knownNames += parts[0]
+                        parts[2].toIntOrNull()?.let { knownGids += it }
+                    }
+                }
+                val additions = inherited.filter { it > 0 && it !in knownGids }
+                    .map { gid ->
+                        var name = when (gid) {
+                            3003 -> "inet"
+                            9997 -> "everybody"
+                            else -> "android_gid_$gid"
+                        }
+                        if (name in knownNames) name = "android_gid_$gid"
+                        knownNames += name
+                        "$name:x:$gid:"
+                    }
+                if (additions.isNotEmpty()) {
+                    val prefix = if (existing.isEmpty() || existing.endsWith("\n")) existing else "$existing\n"
+                    groupFile.writeText(prefix + additions.joinToString("\n") + "\n")
+                    groupFile.setReadable(true, false); groupFile.setWritable(true, false)
+                }
+            }
+        }
         // Terminal identity: colored prompt and colored ls/grep, like a
         // normal Ubuntu login. Managed block in /root/.bashrc so user
         // edits outside the markers survive; rewritten on every prepare

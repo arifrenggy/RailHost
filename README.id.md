@@ -21,7 +21,7 @@ sendiri. Tidak perlu root dan tidak perlu akun cloud untuk memulai.
 > dengan sebuah tautan.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versi-0.1.0-111111?style=for-the-badge" alt="Versi 0.1.0" />
+  <img src="https://img.shields.io/badge/Versi-0.1.1-111111?style=for-the-badge" alt="Versi 0.1.1" />
   <img src="https://img.shields.io/badge/Android-ARM64-111111?style=for-the-badge&logo=android&logoColor=white" alt="Android ARM64" />
   <img src="https://img.shields.io/badge/Flutter-Dart-111111?style=for-the-badge&logo=flutter&logoColor=white" alt="Flutter dan Dart" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/Lisensi-GPLv3-111111?style=for-the-badge" alt="Lisensi GPLv3" /></a>

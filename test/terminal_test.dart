@@ -1,9 +1,28 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:railhost/main.dart';
 
 void main() {
+  test('inherited Android groups get Ubuntu group names', () {
+    final kt = File(
+            'android/app/src/main/kotlin/com/railhost/arifrenggy/MainActivity.kt')
+        .readAsStringSync();
+    // PRoot -0 fakes uid/gid 0 but Android supplementary groups remain;
+    // without /etc/group entries login bash printed one
+    // "groups: cannot find name for group ID" line per inherited GID.
+    expect(kt, contains('File("/proc/self/status")'));
+    expect(kt, contains('it.startsWith("Groups:")'));
+    expect(kt, contains('File(root, "etc/group")'));
+    expect(kt, contains('3003 -> "inet"'));
+    expect(kt, contains('"android_gid_\$gid"'));
+    // Prompt and colors from the previous terminal fix stay in place.
+    expect(kt, contains(r"root@railhost\[\e[0m\]"));
+    expect(kt, contains("alias ls='ls --color=auto'"));
+  });
+
   test('page menu keeps an icon for every page', () {
     expect(pageNames.length, 8);
     expect(pageIcons.length, pageNames.length);

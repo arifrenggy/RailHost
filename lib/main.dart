@@ -3925,7 +3925,7 @@ class _SettingsPageState extends State<SettingsPage> {
               }),
           ])),
           settingsSection('About', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('RailHost 0.1.0 · GPLv3 · Flutter', style: TextStyle(fontWeight: FontWeight.w600)),
+            const Text('RailHost 0.1.1 · GPLv3 · Flutter', style: TextStyle(fontWeight: FontWeight.w600)),
             const Text('A Linux server on your Android phone. Ubuntu, projects, databases, and a terminal, without root.',
                 style: TextStyle(color: muted, fontSize: 13)),
             Text('Local address: ${store.lanIp}',
