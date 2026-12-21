@@ -44,7 +44,7 @@ class Svc {
   // browser could not resolve it, so it only confused.)
   String tunnelChoice, tunnelUrl, ngrokToken, envHash;
   // Custom domain via a Cloudflare named tunnel: the user's own
-  // hostname (e.g. geosiaga.arifrenggy.site) and the tunnel token.
+  // hostname (e.g. app.example.com) and the tunnel token.
   // The token is a secret: it lives only in app-private storage,
   // is masked in the UI, passed to cloudflared via the TUNNEL_TOKEN
   // environment variable (never the command line), and is stripped
@@ -1514,7 +1514,7 @@ wait \$PID
     if (raw.trim().isEmpty) return null;
     final host = normalizeCustomDomain(raw);
     if (host.isEmpty) {
-      return 'Hostname tidak valid. Contoh: geosiaga.arifrenggy.site '
+      return 'Hostname tidak valid. Contoh: app.example.com '
           '(tanpa https://, tanpa port).';
     }
     final other = services
@@ -1570,7 +1570,7 @@ wait \$PID
     final warning = customDomainWarning(svc, svc.customDomain);
     if (svc.customDomain.isEmpty || warning != null) {
       customError[svc.id] = warning ??
-          'Isi hostname dulu, misalnya geosiaga.arifrenggy.site.';
+          'Isi hostname dulu, misalnya app.example.com.';
       customBusy.remove(svc.id);
       notifyListeners();
       return;
@@ -1763,7 +1763,7 @@ wait \$PID
     try { await engine.invokeMethod('clearLogs', {'id': svc.id}); } catch (_) {}
     // Defaults first, user variables override them. PORT is the exception:
     // if the user sets PORT, the service port follows it so the probe and
-    // the address shown in the UI stay truthful (GeoSiaga reads PORT).
+    // the address shown in the UI stay truthful (Node applications read PORT).
     if (svc.isDatabase) normalizeDatabase(svc, refreshVars: true);
     var userVars = resolveVars(svc);
     final userPort = int.tryParse(userVars['PORT'] ?? '');
@@ -3044,7 +3044,7 @@ final packages = [
     PkgVersion('8.2', phpScript('8.2', ppa: true)),
     PkgVersion('8.1', phpScript('8.1', ppa: true)),
   ]),
-  Pkg('Node.js', 'Node and npm for JavaScript apps like GeoSiaga', 'node',
+  Pkg('Node.js', 'Node.js runtime and npm for JavaScript applications', 'node',
       'nodejs npm', 'node --version', group: 'Runtime', versions: [
     PkgVersion('22 LTS', nodeScript('22')),
     PkgVersion('24', nodeScript('24')),
@@ -5723,7 +5723,7 @@ class _ServiceSettingsTabState extends State<ServiceSettingsTab> {
                     }),
                 decoration: const InputDecoration(
                     labelText: 'Custom domain hostname',
-                    hintText: 'geosiaga.arifrenggy.site')),
+                    hintText: 'app.example.com')),
             const SizedBox(height: 8),
             TextField(controller: cfTokenC, obscureText: true,
                 onChanged: (_) => setState(() {}),
@@ -6164,7 +6164,7 @@ void showProjectSettings(BuildContext context) {
                 crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Folders left in Ubuntu by an older delete. They '
                   'belong to no service and block re-importing a project '
-                  'with the same name (geosiaga, geosiaga-2, geosiaga-3). '
+                  'with the same name (my-app, my-app-2, my-app-3). '
                   'Deleting one removes only that folder and its data; '
                   'active services are never touched.',
                   style: TextStyle(color: amber, fontSize: 12)),

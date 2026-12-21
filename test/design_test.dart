@@ -8,7 +8,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(body: Column(children: [
         SignalButton('Deploy'),
-        RailCard(child: Text('geosiaga')),
+        RailCard(child: Text('my-app')),
         StatusDot(true),
         StatusDot(false),
         RailMark(),

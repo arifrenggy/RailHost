@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 // Regression guards for project preparation. The native prepare script
 // lives in MainActivity.kt; these assertions pin the behaviours that
-// broke real deploys (GeoSiaga "vite: not found" under
+// broke real deploys (a Node app hitting "vite: not found" under
 // NODE_ENV=production) and the other stacks anticipated from it.
 void main() {
   final kt = File(

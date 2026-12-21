@@ -69,7 +69,7 @@ void main() {
 
   test('servicesUsingPackage warns about dependent services', () {
     store.services.addAll([
-      Svc('a', 'geosiaga', 'Node.js', 3000, 'node server.mjs',
+      Svc('a', 'my-app', 'Node.js', 3000, 'node server.mjs',
           tunnelChoice: 'cloudflare'),
       Svc('b', 'casestock-php', 'PHP', 8080, 'php -S 0.0.0.0:\$PORT',
           tunnelChoice: 'localhost.run'),
@@ -78,13 +78,13 @@ void main() {
     ]);
     Pkg pkg(String n) => packages.firstWhere((p) => p.name == n);
     expect(store.servicesUsingPackage(pkg('Node.js')).map((s) => s.name),
-        ['geosiaga']);
+        ['my-app']);
     expect(store.servicesUsingPackage(pkg('PHP')).map((s) => s.name),
         ['casestock-php']);
     expect(store.servicesUsingPackage(pkg('MariaDB')).map((s) => s.name),
         ['mariadb']);
     expect(store.servicesUsingPackage(pkg('Cloudflared')).map((s) => s.name),
-        ['geosiaga']);
+        ['my-app']);
     expect(store.servicesUsingPackage(pkg('Git')), isEmpty);
   });
 
@@ -122,17 +122,17 @@ void main() {
   });
 
   testWidgets('Projects dashboard does not show service URLs', (tester) async {
-    store.services.add(Svc('a1', 'geosiaga', 'Node.js', 3000, 'node server.mjs'));
+    store.services.add(Svc('a1', 'my-app', 'Node.js', 3000, 'node server.mjs'));
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: ProjectsPage(open: () {}, newService: () {})),
     ));
-    expect(find.text('geosiaga'), findsWidgets);
+    expect(find.text('my-app'), findsWidgets);
     expect(find.textContaining('127.0.0.1'), findsNothing);
     expect(find.textContaining(':3000'), findsNothing);
   });
 
   testWidgets('Project Settings has full sections', (tester) async {
-    store.services.add(Svc('a1', 'geosiaga', 'Node.js', 3000, 'node server.mjs'));
+    store.services.add(Svc('a1', 'my-app', 'Node.js', 3000, 'node server.mjs'));
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: Builder(builder: (context) => ElevatedButton(
           onPressed: () => showProjectSettings(context),
@@ -196,7 +196,7 @@ void main() {
   testWidgets('service Settings shows Save name beside the name field',
       (tester) async {
     store.lang = 'en';
-    final svc = Svc('a1', 'geosiaga', 'Node.js', 3000, 'node server.mjs');
+    final svc = Svc('a1', 'my-app', 'Node.js', 3000, 'node server.mjs');
     store.services.add(svc);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: SingleChildScrollView(
@@ -204,7 +204,7 @@ void main() {
     ));
     expect(find.text('Service name'), findsOneWidget);
     expect(find.text('Save name'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).at(1), 'geosiaga-baru');
+    await tester.enterText(find.byType(TextField).at(1), 'my-app-baru');
     await tester.pump();
     expect(find.text('Save name'), findsOneWidget);
   });

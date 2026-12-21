@@ -12,7 +12,7 @@ void main() {
   });
 
   testWidgets('New Variable opens a clear name and value form', (tester) async {
-    final svc = Svc('app1', 'geosiaga', 'Node.js', 3000, 'node server.mjs');
+    final svc = Svc('app1', 'my-app', 'Node.js', 3000, 'node server.mjs');
     store.services.add(svc);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: SingleChildScrollView(child: VariablesTab(svc: svc))),

@@ -60,7 +60,7 @@ void main() {
     String health = '/',
     String restart = 'On failure',
   }) {
-    final s = Svc('a', 'geosiaga', 'Node.js', 3000, 'node server.mjs',
+    final s = Svc('a', 'my-app', 'Node.js', 3000, 'node server.mjs',
         proxyPort: 46767,
         memLimit: memLimit,
         health: health,
@@ -209,7 +209,7 @@ void main() {
     store.running[stopped.id] = false;
     store.running[never.id] = false;
     final restored = await store.restoreDesiredServices();
-    expect(restored, ['geosiaga']);
+    expect(restored, ['my-app']);
     expect(store.running[wanted.id], isTrue);
     expect(store.running[stopped.id], isFalse);
     expect(store.running[never.id], isFalse);

@@ -35,7 +35,7 @@ void main() {
   });
 
   test('mergeEnv preserves comments, order and inline notes', () {
-    const existing = '# GeoSiaga settings\n'
+    const existing = '# Application settings\n'
         '# FIRMS key from NASA\n'
         'FIRMS_MAP_KEY=old # do not share\n'
         '\n'
@@ -47,7 +47,7 @@ void main() {
       'PORT_HINT': '3000',
       'ADDED': 'yes',
     });
-    expect(merged, contains('# GeoSiaga settings'));
+    expect(merged, contains('# Application settings'));
     expect(merged, contains('# FIRMS key from NASA'));
     expect(merged, contains('FIRMS_MAP_KEY=new # do not share'));
     expect(merged, contains('# VAPID_PUBLIC_KEY=disabled'));
@@ -61,20 +61,20 @@ void main() {
   });
 
   test('used port is rejected with warning naming the service', () async {
-    final a = Svc('a', 'geosiaga', 'Node.js', 3000, 'node server.mjs');
+    final a = Svc('a', 'my-app', 'Node.js', 3000, 'node server.mjs');
     final b = Svc('b', 'php-website', 'PHP', 34760, 'php -S 0.0.0.0:\$PORT');
     store.services.addAll([a, b]);
     final warning = await store.portWarning(b, 3000);
-    expect(warning, contains('already used by geosiaga'));
+    expect(warning, contains('already used by my-app'));
     expect(warning, contains('sudah dipakai'));
     expect(await store.portWarning(b, 0), isNotNull);
   });
 
   test('legacy local domain fields are dropped on load/save', () {
     final svc = Svc.fromJson({
-      'id': 'a', 'name': 'geosiaga', 'kind': 'Node.js', 'port': 3000,
-      'command': 'node', 'domain': 'geosiaga.railhost.local',
-      'domainPrefix': 'geosiaga',
+      'id': 'a', 'name': 'my-app', 'kind': 'Node.js', 'port': 3000,
+      'command': 'node', 'domain': 'my-app.railhost.local',
+      'domainPrefix': 'my-app',
     });
     final json = svc.toJson();
     expect(json.containsKey('domain'), isFalse);
@@ -84,7 +84,7 @@ void main() {
   test('tunnel choices include no-login options and ngrok', () {
     expect(Store.tunnelChoices.keys,
         equals(['cloudflare', 'localhost.run', 'ngrok']));
-    final svc = Svc('a', 'geosiaga', 'Node.js', 3000, 'node',
+    final svc = Svc('a', 'my-app', 'Node.js', 3000, 'node',
         tunnelChoice: 'cloudflare');
     expect(store.tunnelCommand(svc), contains('cloudflared'));
     expect(store.tunnelCommand(svc), contains('127.0.0.1:3000'));
@@ -123,12 +123,12 @@ void main() {
         ['your url is: https://example.invalid']), isNull);
   });
 
-  // Regression: GeoSiaga LAN address was :46767 (stable proxy port)
+  // Regression: Node service LAN address was :46767 (stable proxy port)
   // while the tunnel pointed at the internal process port :58499, so
   // the public URL did not follow the address the user sees and broke
   // when the process port moved. Tunnels target the proxy port.
   test('tunnel targets the stable proxy port, not the process port', () {
-    final svc = Svc('a', 'geosiaga', 'Node.js', 58499, 'node server.mjs',
+    final svc = Svc('a', 'my-app', 'Node.js', 58499, 'node server.mjs',
         proxyPort: 46767);
     for (final provider in Store.tunnelChoices.keys) {
       final cmd = store.tunnelCommand(svc, provider);
@@ -188,7 +188,7 @@ void main() {
     addTearDown(() => TestDefaultBinaryMessengerBinding
         .instance.defaultBinaryMessenger
         .setMockMethodCallHandler(engine, null));
-    final svc = Svc('a', 'geosiaga', 'Node.js', 58847, 'node server.mjs',
+    final svc = Svc('a', 'my-app', 'Node.js', 58847, 'node server.mjs',
         tunnelChoice: 'cloudflare');
     store.services.add(svc);
     store.running[svc.id] = true;
@@ -203,7 +203,7 @@ void main() {
     expect(store.tunnelBusy, isEmpty);
   });
 
-  // Regression: tunnel opened while GeoSiaga was Stopped, giving a
+  // Regression: tunnel opened while the Node service was Stopped, giving a
   // public URL that never connects. Probe first, refuse honestly.
   test('tunnel refuses when service is not answering', () async {
     store.info = {'installed': true};
@@ -217,7 +217,7 @@ void main() {
     addTearDown(() => TestDefaultBinaryMessengerBinding
         .instance.defaultBinaryMessenger
         .setMockMethodCallHandler(engine, null));
-    final svc = Svc('a', 'geosiaga', 'Node.js', 58499, 'node',
+    final svc = Svc('a', 'my-app', 'Node.js', 58499, 'node',
         proxyPort: 46767);
     store.services.add(svc);
     store.running[svc.id] = true; // stale Online flag
@@ -230,7 +230,7 @@ void main() {
 
   testWidgets('lifecycle buttons only appear on Deployments tab',
       (tester) async {
-    final svc = Svc('a', 'geosiaga', 'Node.js', 3000, 'node server.mjs',
+    final svc = Svc('a', 'my-app', 'Node.js', 3000, 'node server.mjs',
         proxyPort: 46767, vars: {'A': '2'}, appliedVars: {'A': '1'});
     store.services.add(svc);
     store.running[svc.id] = true;
@@ -268,7 +268,7 @@ void main() {
   test('public port field semantics: save applies candidate exactly',
       () async {
     store.info = {'installed': true};
-    final svc = Svc('a', 'geosiaga', 'Node.js', 58499, 'node server.mjs',
+    final svc = Svc('a', 'my-app', 'Node.js', 58499, 'node server.mjs',
         proxyPort: 46767);
     store.services.add(svc);
     store.running[svc.id] = true;
@@ -299,7 +299,7 @@ void main() {
   testWidgets('Networking shows public port, Random is candidate only',
       (tester) async {
     store.info = {'installed': true};
-    final svc = Svc('a', 'geosiaga', 'Node.js', 58499, 'node server.mjs',
+    final svc = Svc('a', 'my-app', 'Node.js', 58499, 'node server.mjs',
         proxyPort: 46767);
     store.services.add(svc);
     store.running[svc.id] = true;
@@ -357,7 +357,7 @@ void main() {
     expect(Svc('a', 'x', 'PHP', 1, 'php').ignoreEnv, isFalse);
   });
 
-  // Regression 0.4.17: GeoSiaga had no .env (renamed aside earlier), so env
+  // Regression 0.4.17: Node service had no .env (renamed aside earlier), so env
   // sync probing readFile('.env') crashed the app on Variables/deploy.
   // Missing file must come back null and the ignored file be restored.
   test('env sync with missing .env restores ignored file, no crash', () async {
@@ -376,7 +376,7 @@ void main() {
     addTearDown(() => TestDefaultBinaryMessengerBinding
         .instance.defaultBinaryMessenger
         .setMockMethodCallHandler(engine, null));
-    final svc = Svc('a', 'geosiaga', 'Node.js', 3000, 'node server.mjs');
+    final svc = Svc('a', 'my-app', 'Node.js', 3000, 'node server.mjs');
     store.services.add(svc);
     final msg = await store.syncEnvFromFile(svc);
     expect(msg, contains('copied to .env'));
@@ -384,8 +384,8 @@ void main() {
     expect(written, contains('FIRMS_MAP_KEY=abc'));
   });
 
-  // Regression: deleting GeoSiaga left its folder in Ubuntu, so the
-  // re-import became geosiaga-2. Delete must go through the native
+  // Regression: deleting a Node service left its folder in Ubuntu, so the
+  // re-import became my-app-2. Delete must go through the native
   // full-delete and drop references from other services.
   test('deleteService removes service and references completely', () async {
     store.info = {'installed': true};
@@ -395,7 +395,7 @@ void main() {
       calls.add(call.method);
       if (call.method == 'deleteService') {
         final args = Map<dynamic, dynamic>.from(call.arguments as Map);
-        expect(args['name'], 'geosiaga');
+        expect(args['name'], 'my-app');
         expect(args.containsKey('domain'), isFalse);
         return {'ok': true, 'appDeleted': true, 'dataDeleted': true};
       }
@@ -407,12 +407,12 @@ void main() {
     addTearDown(() => TestDefaultBinaryMessengerBinding
         .instance.defaultBinaryMessenger
         .setMockMethodCallHandler(engine, null));
-    final geo = Svc('a', 'geosiaga', 'Node.js', 3000, 'node server.mjs');
+    final nodeApp = Svc('a', 'my-app', 'Node.js', 3000, 'node server.mjs');
     final other = Svc('b', 'php-website', 'PHP', 34760, 'php',
-        vars: {'DATABASE_URL': r'${{geosiaga.DATABASE_URL}}', 'KEEP': '1'});
-    store.services.addAll([geo, other]);
+        vars: {'DATABASE_URL': r'${{my-app.DATABASE_URL}}', 'KEEP': '1'});
+    store.services.addAll([nodeApp, other]);
     store.deployments.add(Deployment('d1', 'a', 0, 'Active', 'Manual'));
-    await store.deleteService(geo);
+    await store.deleteService(nodeApp);
     expect(calls, contains('deleteService'));
     expect(store.services.map((x) => x.name), ['php-website']);
     expect(store.deployments, isEmpty);
@@ -435,7 +435,7 @@ void main() {
     expect(restored.proxyPort, allocated);
     expect(store.serviceUrl(a), contains(':$allocated'));
     // Another service cannot take the reserved proxy port.
-    final b = Svc('b', 'geosiaga', 'Node.js', 3000, 'node');
+    final b = Svc('b', 'my-app', 'Node.js', 3000, 'node');
     store.services.add(b);
     expect(store.randomFreePort(exclude: b), isNot(allocated));
   });
@@ -513,7 +513,7 @@ void main() {
   });
 
   testWidgets('old deployment card shows its own saved log', (tester) async {
-    final svc = Svc('a', 'geosiaga', 'Node.js', 3000, 'node');
+    final svc = Svc('a', 'my-app', 'Node.js', 3000, 'node');
     store.services.add(svc);
     store.deployments
       ..clear()
@@ -564,33 +564,33 @@ void main() {
   });
 
   test('custom domain hostname validation and duplicates', () {
-    expect(normalizeCustomDomain('geosiaga.arifrenggy.site'),
-        'geosiaga.arifrenggy.site');
-    expect(normalizeCustomDomain('https://GeoSiaga.Arifrenggy.Site/path'),
-        'geosiaga.arifrenggy.site');
-    expect(normalizeCustomDomain('geosiaga'), isEmpty);
+    expect(normalizeCustomDomain('app.example.com'),
+        'app.example.com');
+    expect(normalizeCustomDomain('https://App.Example.Com/path'),
+        'app.example.com');
+    expect(normalizeCustomDomain('my-app'), isEmpty);
     expect(normalizeCustomDomain('localhost'), isEmpty);
     expect(normalizeCustomDomain('127.0.0.1'), isEmpty);
     expect(normalizeCustomDomain('-bad.example.com'), isEmpty);
     expect(normalizeCustomDomain('bad_domain.example.com'), isEmpty);
     expect(normalizeCustomDomain('example.123'), isEmpty);
-    final a = Svc('a', 'geosiaga', 'Node.js', 3000, 'node',
-        customDomain: 'geosiaga.arifrenggy.site');
+    final a = Svc('a', 'my-app', 'Node.js', 3000, 'node',
+        customDomain: 'app.example.com');
     final b = Svc('b', 'lain', 'PHP', 8080, 'php');
     store.services.addAll([a, b]);
-    expect(store.customDomainWarning(b, 'geosiaga.arifrenggy.site'),
+    expect(store.customDomainWarning(b, 'app.example.com'),
         contains('sudah dipakai'));
     expect(store.customDomainWarning(b, 'toko.arifrenggy.site'), isNull);
     expect(store.customDomainWarning(b, 'bukan domain'), isNotNull);
-    expect(store.customDomainUrl(a), 'https://geosiaga.arifrenggy.site');
+    expect(store.customDomainUrl(a), 'https://app.example.com');
   });
 
   test('custom tunnel token never in command or logs', () async {
     store.info = {'installed': true};
     const token = 'SECRET-TOKEN-VALUE-123';
-    final svc = Svc('a', 'geosiaga', 'Node.js', 58499, 'node server.mjs',
+    final svc = Svc('a', 'my-app', 'Node.js', 58499, 'node server.mjs',
         proxyPort: 46767,
-        customDomain: 'geosiaga.arifrenggy.site',
+        customDomain: 'app.example.com',
         cfTunnelToken: token);
     store.services.add(svc);
     expect(store.customTunnelCommand(), isNot(contains(token)));
@@ -632,9 +632,9 @@ void main() {
   test('custom domain pending is reported honestly, not working',
       () async {
     store.info = {'installed': true};
-    final svc = Svc('a', 'geosiaga', 'Node.js', 58499, 'node',
+    final svc = Svc('a', 'my-app', 'Node.js', 58499, 'node',
         proxyPort: 46767,
-        customDomain: 'geosiaga.arifrenggy.site',
+        customDomain: 'app.example.com',
         cfTunnelToken: 'token-abc');
     store.services.add(svc);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -661,9 +661,9 @@ void main() {
   testWidgets('Networking lists custom domain URL when running',
       (tester) async {
     store.info = {'installed': true};
-    final svc = Svc('a', 'geosiaga', 'Node.js', 58499, 'node server.mjs',
+    final svc = Svc('a', 'my-app', 'Node.js', 58499, 'node server.mjs',
         proxyPort: 46767,
-        customDomain: 'geosiaga.arifrenggy.site',
+        customDomain: 'app.example.com',
         cfTunnelToken: 'token-abc',
         customTunnelRunning: true);
     store.services.add(svc);
@@ -689,7 +689,7 @@ void main() {
           body: SingleChildScrollView(child: ServiceSettingsTab(svc: svc))),
     ));
     await tester.pump();
-    expect(find.text('https://geosiaga.arifrenggy.site'), findsWidgets);
+    expect(find.text('https://app.example.com'), findsWidgets);
     await tester.scrollUntilVisible(
         find.text('Custom domain (domain sendiri)'), 300,
         scrollable: find.byType(Scrollable).first);

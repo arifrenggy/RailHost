@@ -15,10 +15,10 @@ void main() {
         'configVersion': 4,
         'services': [
           {
-            ...Svc('a', 'geosiaga', 'Node.js', 58499, 'node server.mjs')
+            ...Svc('a', 'my-app', 'Node.js', 58499, 'node server.mjs')
                 .toJson(),
-            'domain': 'geosiaga.railhost.local',
-            'domainPrefix': 'geosiaga',
+            'domain': 'my-app.railhost.local',
+            'domainPrefix': 'my-app',
           },
         ],
       }),

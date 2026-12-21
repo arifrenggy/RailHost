@@ -884,7 +884,7 @@ object Engine {
     // Stream process output into the log as it arrives, terminal-style.
     // bufferedReader().forEachLine() hid everything until a newline, so
     // apt/npm progress (carriage returns, no newline) and pipe-buffered
-    // output appeared only at the end — a failed GeoSiaga deploy copied
+    // output appeared only at the end — a failed Node.js deploy copied
     // as just two lines. Read raw chunks, split on CR and LF, and let a
     // CR-terminated progress line replace itself instead of flooding.
     fun streamLogs(id: String, input: java.io.InputStream) {
@@ -997,7 +997,7 @@ object Engine {
     }
 
     // Ubuntu 24.04's apt nodejs is v18, too old for current Vite/React
-    // builds (GeoSiaga needs Node 20+). Install the official Node LTS
+    // builds, which need Node 20+. Install the official Node LTS
     // ARM64 tarball into /usr/local (checksum-verified), falling back to
     // apt nodejs+npm if the download fails.
     //
@@ -1395,7 +1395,7 @@ object Engine {
 
 
     // ---- Single-instance process control ----
-    // Redeploy used to spawn a second copy while the previous GeoSiaga
+    // Redeploy used to spawn a second copy while the previous Node.js service
     // process (tracked, or orphaned after the app process restarted) still
     // held port 3000, so every new copy died with EADDRINUSE. Before any
     // start we now kill the previous process tree AND any orphan that
@@ -1425,7 +1425,7 @@ object Engine {
     // A process belongs to this service when its command line or working
     // directory points into the service folder inside the rootfs. This
     // catches the proot parent (command string) and the guest child
-    // (e.g. "node server.mjs" with cwd .../ubuntu/root/apps/geosiaga).
+    // (e.g. "node server.mjs" with cwd .../ubuntu/root/apps/my-app).
     private fun belongsToService(c: Context, pid: Int, name: String): Boolean {
         if (name.isBlank() || pid <= 0 || pid == android.os.Process.myPid()) return false
         val safe = sanitizeName(name)
@@ -1565,8 +1565,8 @@ object Engine {
     // ---- Full service deletion + orphan cleanup ----
     // Deleting a service used to remove only the Dart list entry. The
     // project folder, data folder, .env and any orphan process
-    // stayed in Ubuntu, so re-importing GeoSiaga silently became
-    // geosiaga-2 and the ghost kept its port/name. Delete now removes
+    // stayed in Ubuntu, so re-importing the project silently became
+    // my-app-2 and the ghost kept its port/name. Delete now removes
     // everything the service owned; orphanScan finds leftovers from
     // older versions so they can be cleaned explicitly.
     private fun deleteTree(f: File): Boolean {

@@ -63,7 +63,7 @@ void main() {
 
   test('variable references resolve to database connection values', () {
     final db = store.createDatabase('postgresql');
-    final app = Svc('app1', 'geosiaga', 'Node.js', 3000, 'node server.mjs',
+    final app = Svc('app1', 'my-app', 'Node.js', 3000, 'node server.mjs',
         vars: {'DATABASE_URL': '\${{postgresql.DATABASE_URL}}',
                'PGHOST': '\${{postgresql.PGHOST}}',
                'PGPASSWORD': '\${{postgresql.PGPASSWORD}}'});
@@ -76,7 +76,7 @@ void main() {
 
   test('projects get random collision-free ports', () {
     final a = store.addImported(
-        {'name': 'geosiaga', 'kind': 'Node.js', 'port': 3000, 'command': 'node server.mjs', 'files': 3});
+        {'name': 'my-app', 'kind': 'Node.js', 'port': 3000, 'command': 'node server.mjs', 'files': 3});
     final b = store.addImported(
         {'name': 'php-site', 'kind': 'PHP', 'port': 8080, 'command': 'php -S 0.0.0.0:\$PORT', 'files': 2});
     expect(a.port, inInclusiveRange(10000, 59999));
