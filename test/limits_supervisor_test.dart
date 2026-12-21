@@ -43,7 +43,7 @@ void main() {
           ? Map<dynamic, dynamic>.from(call.arguments as Map)
           : const {};
       return switch (call.method) {
-        'probe' => probeOk,
+        'probe' => probeOk || startedIds.isNotEmpty,
         'serviceMemory' => rssMb,
         'exitCode' => exitCode,
         'running' => processAlive || startedIds.contains(args['id']),
