@@ -60,6 +60,9 @@ class Svc {
   // Framework template id (laravel/express/...) whose scaffold is
   // created on first deploy; empty for imported/empty services.
   String template;
+  // Restart budget persisted with the service: an app restart or
+  // the background engine must not reset it into an endless loop.
+  int restartAttempts, nextRestartAt, lastDeployAt;
   Map<String, String> vars;
   Map<String, String> appliedVars;
   Svc(this.id, this.name, this.kind, this.port, this.command,
@@ -72,6 +75,7 @@ class Svc {
       this.customTunnelRunning = false,
       this.desiredRunning = false,
       this.projectId = '', this.template = '',
+      this.restartAttempts = 0, this.nextRestartAt = 0, this.lastDeployAt = 0,
       Map<String, String>? vars, Map<String, String>? appliedVars})
       : vars = vars ?? {}, appliedVars = appliedVars ?? {};
   bool get isDatabase => kind == 'Database';
@@ -97,7 +101,9 @@ class Svc {
       'customDomain': customDomain, 'cfTunnelToken': cfTunnelToken,
       'customTunnelRunning': customTunnelRunning,
       'desiredRunning': desiredRunning,
-      'projectId': projectId, 'template': template};
+      'projectId': projectId, 'template': template,
+      'restartAttempts': restartAttempts, 'nextRestartAt': nextRestartAt,
+      'lastDeployAt': lastDeployAt};
   factory Svc.fromJson(Map<String, dynamic> j) => Svc(j['id'], j['name'], j['kind'] ?? 'Service',
       j['port'] ?? 8080, j['command'] ?? '', health: j['health'] ?? '/',
       restart: j['restart'] ?? 'On failure', memLimit: j['mem'] ?? 0,
@@ -122,6 +128,9 @@ class Svc {
       customTunnelRunning: j['customTunnelRunning'] ?? false,
       desiredRunning: j['desiredRunning'] ?? false,
       projectId: j['projectId'] ?? '', template: j['template'] ?? '',
+      restartAttempts: j['restartAttempts'] ?? 0,
+      nextRestartAt: j['nextRestartAt'] ?? 0,
+      lastDeployAt: j['lastDeployAt'] ?? 0,
       vars: Map<String, String>.from(j['vars'] ?? {}),
       appliedVars: Map<String, String>.from(j['appliedVars'] ?? j['vars'] ?? {}));
 }
@@ -600,8 +609,8 @@ class Store extends ChangeNotifier {
   // ---- Limits supervisor (memory / healthcheck / restart policy) ----
   final Map<String, int> healthFailures = {};
   final Map<String, int> memoryStrikes = {};
-  final Map<String, int> restartAttempts = {};
-  final Map<String, int> nextRestartAt = {};
+  final Map<String, int> healthFailureSince = {};
+  final Map<String, int> deployGeneration = {};
   final Map<String, int> healthySince = {};
   final Set<String> supervising = {};
   // True only in the headless background engine (HostService). The UI
@@ -634,6 +643,22 @@ class Store extends ChangeNotifier {
         log('Auto-restart skipped for ${svc.name}: restart policy Never.');
         continue;
       }
+      // Auto-restart counts against the same persisted budget as
+      // restart policy, so repeated app restarts cannot loop a
+      // failing service forever.
+      if (svc.restartAttempts >= maxRestartAttempts) {
+        svc.desiredRunning = false;
+        log('${svc.name} gave up after $maxRestartAttempts restart '
+            'attempts. Fix it, then Deploy manually.');
+        continue;
+      }
+      if (svc.nextRestartAt > DateTime.now().millisecondsSinceEpoch) {
+        continue;
+      }
+      svc.restartAttempts += 1;
+      svc.nextRestartAt = DateTime.now().millisecondsSinceEpoch +
+          restartBackoffSeconds(svc.restartAttempts) * 1000;
+      await save();
       log('Auto-restarting ${svc.name} (was running before '
           'the app/phone stopped).');
       await deploy(svc, 'Auto-restart');
@@ -655,11 +680,23 @@ class Store extends ChangeNotifier {
           !supervising.add(svc.id)) {
         continue;
       }
+      var claimed = false;
       try {
-        await _supervise(svc, now ?? DateTime.now());
+        // UI and background engines supervise from separate Stores;
+        // the native claim makes only one of them act per service.
+        try {
+          claimed = await engine.invokeMethod('claimSupervise',
+              {'id': svc.id}) != 0;
+        } catch (_) { claimed = true; }
+        if (claimed) await _supervise(svc, now ?? DateTime.now());
       } catch (_) {
       } finally {
         supervising.remove(svc.id);
+        if (claimed) {
+          try {
+            await engine.invokeMethod('releaseSupervise', {'id': svc.id});
+          } catch (_) {}
+        }
       }
     }
   }
@@ -679,8 +716,8 @@ class Store extends ChangeNotifier {
     healthFailures.remove(svc.id);
     memoryStrikes.remove(svc.id);
     healthySince.remove(svc.id);
-    final attempt = (restartAttempts[svc.id] ?? 0) + 1;
-    nextRestartAt[svc.id] = now.millisecondsSinceEpoch +
+    final attempt = svc.restartAttempts + 1;
+    svc.nextRestartAt = now.millisecondsSinceEpoch +
         restartBackoffSeconds(attempt) * 1000;
     notifyListeners();
     await save();
@@ -713,8 +750,9 @@ class Store extends ChangeNotifier {
         }
       }
       // Healthcheck: custom path is strict (2xx/3xx), default "/"
-      // only needs the app to answer. Three failures in a row
-      // (about 9 seconds) means unhealthy, not one slow moment.
+      // only needs the app to answer. A slow phone under load can
+      // miss probes, so require five failures spanning at least
+      // 30 seconds before calling a running service unhealthy.
       if (svc.port > 0) {
         var answered = false;
         try {
@@ -727,33 +765,82 @@ class Store extends ChangeNotifier {
               true;
         } catch (_) {}
         if (!answered) {
+          // One immediate retry: a single dropped probe under load
+          // is not a health failure at all.
+          try {
+            answered = await engine.invokeMethod('probe', {
+                  'port': svc.port,
+                  'path': normalizeHealthPath(svc.health),
+                  'tcpOnly': svc.isDatabase,
+                  'strict': normalizeHealthPath(svc.health) != '/',
+                }) ==
+                true;
+          } catch (_) {}
+        }
+        if (!answered) {
           final failures = (healthFailures[svc.id] ?? 0) + 1;
           healthFailures[svc.id] = failures;
+          healthFailureSince.putIfAbsent(svc.id, () => nowMs);
           healthySince.remove(svc.id);
-          if (failures >= 3) {
+          if (failures >= 5 &&
+              nowMs - (healthFailureSince[svc.id] ?? nowMs) >= 30000) {
             await _failService(svc,
                 'Healthcheck failed for ${svc.name}: '
                 '${normalizeHealthPath(svc.health)} did not answer '
-                'healthy 3 times in a row.',
+                'healthy for 30 seconds.',
                 now);
           }
           return;
         }
       }
       healthFailures.remove(svc.id);
+      healthFailureSince.remove(svc.id);
       final since = healthySince.putIfAbsent(svc.id, () => nowMs);
       // A minute healthy clears the restart budget.
-      if (nowMs - since >= 60000) restartAttempts.remove(svc.id);
+      if (nowMs - since >= 60000 && svc.restartAttempts != 0) {
+        svc.restartAttempts = 0; svc.nextRestartAt = 0; save();
+      }
       return;
     }
-    // Desired but not running: crashed, health/memory-killed, or the
-    // app/phone restarted. Restart policy decides.
-    if ((nextRestartAt[svc.id] ?? 0) > nowMs) return;
+    // Desired but marked not running. Verify before acting: the
+    // running flag can be stale (other engine deployed it, probe
+    // raced a restart), and redeploying a healthy service is the
+    // loop this guard exists to prevent.
+    var actuallyAlive = false;
+    try {
+      actuallyAlive = await engine.invokeMethod('running',
+          {'id': svc.id, 'name': svc.name, 'port': svc.port}) == true;
+      if (!actuallyAlive && svc.port > 0) {
+        actuallyAlive = await engine.invokeMethod('probe', {
+              'port': svc.port,
+              'path': normalizeHealthPath(svc.health),
+              'tcpOnly': svc.isDatabase,
+              'strict': false,
+            }) ==
+            true;
+      }
+    } catch (_) {}
+    if (actuallyAlive) {
+      running[svc.id] = true;
+      healthFailures.remove(svc.id);
+      healthFailureSince.remove(svc.id);
+      notifyListeners();
+      return;
+    }
+    if (svc.nextRestartAt > nowMs) return;
     int? exitCode;
     try {
       final r = await engine.invokeMethod('exitCode', {'id': svc.id});
       if (r is num) exitCode = r.toInt();
     } catch (_) {}
+    // No exit code means no tracked process died: app/phone restart
+    // or a stale flag. Right after a deploy that is not proof of a
+    // crash, so wait out a grace period instead of redeploying.
+    if (exitCode == null &&
+        svc.lastDeployAt > 0 &&
+        nowMs - svc.lastDeployAt < 30000) {
+      return;
+    }
     final shouldRestart = switch (svc.restart) {
       'Always' => true,
       'On failure' => exitCode != 0,
@@ -771,7 +858,7 @@ class Store extends ChangeNotifier {
       await save();
       return;
     }
-    final attempt = (restartAttempts[svc.id] ?? 0) + 1;
+    final attempt = svc.restartAttempts + 1;
     if (attempt > maxRestartAttempts) {
       svc.desiredRunning = false;
       log('${svc.name} gave up after $maxRestartAttempts restart '
@@ -780,8 +867,9 @@ class Store extends ChangeNotifier {
       await save();
       return;
     }
-    restartAttempts[svc.id] = attempt;
-    nextRestartAt[svc.id] = nowMs + restartBackoffSeconds(attempt) * 1000;
+    svc.restartAttempts = attempt;
+    svc.nextRestartAt = nowMs + restartBackoffSeconds(attempt) * 1000;
+    await save();
     log('Restarting ${svc.name} (attempt $attempt/$maxRestartAttempts, '
         'policy: ${svc.restart}).');
     await deploy(svc, 'Restart policy');
@@ -1733,34 +1821,53 @@ wait \$PID
     await save();
   }
 
-  Future<void> deploy(Svc svc, [String trigger = 'Manual deploy']) async {
-    // Single-instance guard: a second Deploy/Restart tap while one is in
-    // flight must not spawn a duplicate process fighting for the port.
-    if (!deploying.add(svc.id)) return;
-    // Clear staged variable changes as the attempt starts, not only
-    // on success: the banner hides during the deploy and stays gone
-    // if it fails. Editing a variable afterwards stages it again.
-    markVarsAttempted(svc);
-    notifyListeners();
-    // A deploy the user asked for sets desired state; the restart
-    // policy then owns crashes until a deliberate Stop. A manual
-    // deploy also clears the restart budget and failure counters.
-    svc.desiredRunning = true;
-    for (final p in projects) {
-      if (p.id == svc.projectId) p.touch();
-    }
-    if (trigger != 'Restart policy') {
-      restartAttempts.remove(svc.id);
-      nextRestartAt.remove(svc.id);
-      healthFailures.remove(svc.id);
-      memoryStrikes.remove(svc.id);
-    }
+  Future<bool> deploy(Svc svc, [String trigger = 'Manual deploy']) async {
+    // Single-instance guard, local and native: the UI engine and the
+    // background engine each have their own Store, so only the
+    // native claim stops both deploying the same service at once
+    // (duplicate Building records, each killing the other's process).
+    if (!deploying.add(svc.id)) return false;
+    var claimed = false;
     try {
-      await _deploy(svc, trigger);
+      try {
+        claimed = await engine.invokeMethod('claimDeploy', {'id': svc.id}) != 0;
+      } catch (_) { claimed = true; }
+      if (!claimed) return false;
+      final generation = deployGeneration[svc.id] ?? 0;
+      // Clear staged variable changes as the attempt starts, not only
+      // on success: the banner hides during the deploy and stays gone
+      // if it fails. Editing a variable afterwards stages it again.
+      markVarsAttempted(svc);
+      notifyListeners();
+      // A deploy the user asked for sets desired state; the restart
+      // policy then owns crashes until a deliberate Stop. Only a
+      // user-triggered deploy clears the restart budget: automatic
+      // triggers (Restart policy, Auto-restart) count against it,
+      // so a failing service cannot loop forever.
+      svc.desiredRunning = true;
+      for (final p in projects) {
+        if (p.id == svc.projectId) p.touch();
+      }
+      const automatic = {'Restart policy', 'Auto-restart'};
+      if (!automatic.contains(trigger)) {
+        svc.restartAttempts = 0;
+        svc.nextRestartAt = 0;
+        healthFailures.remove(svc.id);
+        healthFailureSince.remove(svc.id);
+        memoryStrikes.remove(svc.id);
+      }
+      await _deploy(svc, trigger, generation);
+      return running[svc.id] == true;
     } finally {
       deploying.remove(svc.id);
+      if (claimed) {
+        try { await engine.invokeMethod('releaseDeploy', {'id': svc.id}); }
+        catch (_) {}
+      }
     }
   }
+  bool deployCancelled(Svc svc, int generation) =>
+      (deployGeneration[svc.id] ?? 0) != generation || !svc.desiredRunning;
   // Copy the native live buffer into this deployment's own saved log.
   Future<void> snapshotDeploymentLogs(Deployment dep, Svc svc) async {
     try {
@@ -1772,10 +1879,17 @@ wait \$PID
       }
     } catch (_) {}
   }
-  Future<void> _deploy(Svc svc, String trigger) async {
+  Future<void> _deploy(Svc svc, String trigger, int generation) async {
     final dep = Deployment('d${DateTime.now().millisecondsSinceEpoch}', svc.id,
         DateTime.now().millisecondsSinceEpoch, 'Building', trigger);
     deployments.insert(0, dep); notifyListeners();
+    Future<bool> cancelled() async {
+      if (deployCancelled(svc, generation)) return true;
+      try {
+        return await engine.invokeMethod('deployCancelled',
+            {'id': svc.id}) == 1;
+      } catch (_) { return false; }
+    }
     // Start this deployment's log from empty so its snapshot contains
     // only its own output, never the previous deployment's.
     try { await engine.invokeMethod('clearLogs', {'id': svc.id}); } catch (_) {}
@@ -1841,6 +1955,7 @@ wait \$PID
       // Framework template: create the scaffold on first deploy,
       // with progress in this deployment's log, then the normal
       // preparation below installs its dependencies.
+      if (await cancelled()) throw Exception('deploy cancelled by Stop');
       if (svc.template.isNotEmpty) {
         dep.status = 'Building'; notifyListeners();
         final scaffolded = await engine.invokeMethod('installScript', {
@@ -1859,6 +1974,7 @@ wait \$PID
       env['PORT'] = '${svc.port}';
       // Prepare whichever stack the files declare: JS install+build
       // (incl. devDependencies), Composer/Laravel, Python venv/Django.
+      if (await cancelled()) throw Exception('deploy cancelled by Stop');
       if (svc.kind == 'Node.js' || svc.kind == 'PHP' ||
           svc.kind == 'Python' || svc.kind == 'WordPress') {
         dep.status = 'Building'; notifyListeners();
@@ -1890,6 +2006,7 @@ wait \$PID
       final cmd = 'mkdir -p /root/data/${svc.name} /root/apps/${svc.name} /tmp && cd /root/apps/${svc.name} && '
           'export PATH="\$PWD/.venv/bin:\$PWD/node_modules/.bin:\$PATH"; '
           '[ -x .venv/bin/python ] && export VIRTUAL_ENV="\$PWD/.venv"; $seed${svc.command}';
+      if (await cancelled()) throw Exception('deploy cancelled by Stop');
       final started = await engine.invokeMethod('start', {'id': svc.id, 'name': svc.name, 'port': svc.port, 'proxyPort': svc.proxyPort, 'command': cmd, 'env': env}) == true;
       if (!started) throw Exception('process did not start');
       // Truthful status: Active only when the process stays alive and answers
@@ -1904,6 +2021,7 @@ wait \$PID
       // merely that the port opened during setup.
       final waitLoops = svc.isDatabase ? 240 : 40;
       for (var i = 0; i < waitLoops && !ok; i++) {
+        if (await cancelled()) { ok = false; break; }
         await Future<void>.delayed(const Duration(milliseconds: 500));
         final alive = await engine.invokeMethod('running',
             {'id': svc.id, 'name': svc.name, 'port': svc.port}) == true;
@@ -1936,14 +2054,24 @@ wait \$PID
     // appliedVars was snapshotted when the attempt started (and when
     // the env was finalized), success or failure. Do not re-snapshot
     // here: an edit made while deploying must stage again.
+    final wasCancelled = await cancelled();
+    if (wasCancelled) {
+      ok = false;
+      try {
+        await engine.invokeMethod('stop',
+            {'id': svc.id, 'name': svc.name, 'port': svc.port});
+      } catch (_) {}
+    }
     await snapshotDeploymentLogs(dep, svc);
-    dep.status = ok ? 'Active' : 'Failed';
+    dep.status = wasCancelled ? 'Removed' : ok ? 'Active' : 'Failed';
     running[svc.id] = ok;
+    svc.lastDeployAt = DateTime.now().millisecondsSinceEpoch;
     if (ok) {
-      healthySince[svc.id] = DateTime.now().millisecondsSinceEpoch;
+      healthySince[svc.id] = svc.lastDeployAt;
       await engine.invokeMethod('foreground', {'on': true});
     }
-    log(ok ? 'Deployed ${svc.name}' : 'Deployment failed for ${svc.name}');
+    log(wasCancelled ? 'Deploy cancelled for ${svc.name} (Stop)'
+        : ok ? 'Deployed ${svc.name}' : 'Deployment failed for ${svc.name}');
     await save();
   }
   Svc addImported(Map<dynamic, dynamic> r) {
@@ -2079,8 +2207,8 @@ wait \$PID
     deploying.remove(svc.id);
     healthFailures.remove(svc.id);
     memoryStrikes.remove(svc.id);
-    restartAttempts.remove(svc.id);
-    nextRestartAt.remove(svc.id);
+    svc.restartAttempts = 0;
+    svc.nextRestartAt = 0;
     healthySince.remove(svc.id);
     // Drop variable references to the deleted service from the rest.
     final ref = '\${{$name.';
@@ -2172,14 +2300,17 @@ wait \$PID
     } catch (_) { return []; }
   }
   Future<void> stop(Svc svc) async {
-    // Deliberate stop: restart policy must never resurrect this.
+    // Deliberate stop: restart policy must never resurrect this, and
+    // a deploy still building is cancelled instead of starting the
+    // service again after Stop.
     svc.desiredRunning = false;
-    restartAttempts.remove(svc.id);
-    nextRestartAt.remove(svc.id);
+    deployGeneration[svc.id] = (deployGeneration[svc.id] ?? 0) + 1;
+    svc.restartAttempts = 0;
+    svc.nextRestartAt = 0;
     healthFailures.remove(svc.id);
     memoryStrikes.remove(svc.id);
     healthySince.remove(svc.id);
-    await engine.invokeMethod('stop', {'id': svc.id, 'name': svc.name, 'port': svc.port});
+    await engine.invokeMethod('stop', {'id': svc.id, 'name': svc.name, 'port': svc.port, 'cancelDeploy': true});
     running[svc.id] = false;
     for (final d in deployments.where((d) => d.svcId == svc.id && d.status == 'Active')) { d.status = 'Removed'; }
     log('Stopped ${svc.name}');

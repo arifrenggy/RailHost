@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:railhost/main.dart';
@@ -23,8 +25,9 @@ void main() {
     store.running.clear();
     store.healthFailures.clear();
     store.memoryStrikes.clear();
-    store.restartAttempts.clear();
-    store.nextRestartAt.clear();
+    store.healthFailureSince.clear();
+    store.deploying.clear();
+    store.deployGeneration.clear();
     store.healthySince.clear();
     store.info = {'installed': true};
     calls = {};
@@ -94,7 +97,7 @@ void main() {
     expect(store.deployments.first.logs.join(), contains('Memory limit'));
     expect(s.desiredRunning, isTrue,
         reason: 'restart policy still owns it');
-    expect(store.nextRestartAt[s.id], greaterThan(now.millisecondsSinceEpoch));
+    expect(s.nextRestartAt, greaterThan(now.millisecondsSinceEpoch));
   });
 
   test('memory under limit never stops', () async {
@@ -107,10 +110,10 @@ void main() {
     expect(store.memoryStrikes[s.id], isNull);
   });
 
-  test('healthcheck: three failures stop, success resets', () async {
+  test('healthcheck: five failures over 30s stop, success resets', () async {
     final s = svc(health: '/healthz');
     probeOk = false;
-    final now = DateTime.fromMillisecondsSinceEpoch(2000000);
+    var now = DateTime.fromMillisecondsSinceEpoch(2000000);
     await store.superviseServices(now: now);
     await store.superviseServices(now: now);
     expect(calls['stop'] ?? 0, 0);
@@ -118,8 +121,12 @@ void main() {
     await store.superviseServices(now: now);
     expect(store.healthFailures[s.id], isNull);
     probeOk = false;
-    await store.superviseServices(now: now);
-    await store.superviseServices(now: now);
+    for (var i = 0; i < 4; i++) {
+      await store.superviseServices(now: now);
+      now = now.add(const Duration(seconds: 10));
+    }
+    expect(calls['stop'] ?? 0, 0,
+        reason: 'four failures / under the span is not a kill');
     await store.superviseServices(now: now);
     expect(calls['stop'], 1);
     expect(store.deployments.first.status, 'Failed');
@@ -130,16 +137,19 @@ void main() {
       () async {
     final s = svc();
     store.running[s.id] = false;
+    processAlive = false;
+    probeOk = false;
     exitCode = 1;
     await store.superviseServices(
         now: DateTime.fromMillisecondsSinceEpoch(3000000));
     expect(calls['start'], 1, reason: 'crash was redeployed');
     expect(store.running[s.id], isTrue);
-    expect(store.restartAttempts[s.id], 1);
+    expect(s.restartAttempts, 1);
 
     // Clean exit under On failure: no restart, desired cleared.
     store.running[s.id] = false;
-    store.nextRestartAt.remove(s.id);
+    startedIds.clear();
+    s.nextRestartAt = 0;
     exitCode = 0;
     await store.superviseServices(
         now: DateTime.fromMillisecondsSinceEpoch(4000000));
@@ -151,6 +161,8 @@ void main() {
       () async {
     final s = svc(restart: 'Always');
     store.running[s.id] = false;
+    processAlive = false;
+    probeOk = false;
     exitCode = 0;
     await store.superviseServices(
         now: DateTime.fromMillisecondsSinceEpoch(5000000));
@@ -180,7 +192,9 @@ void main() {
   test('restart budget gives up after max attempts', () async {
     final s = svc();
     store.running[s.id] = false;
-    store.restartAttempts[s.id] = Store.maxRestartAttempts;
+    processAlive = false;
+    probeOk = false;
+    s.restartAttempts = Store.maxRestartAttempts;
     exitCode = 1;
     await store.superviseServices(
         now: DateTime.fromMillisecondsSinceEpoch(8000000));
@@ -224,6 +238,87 @@ void main() {
     final restored = await store.restoreDesiredServices();
     expect(restored, isEmpty);
     expect(calls['start'] ?? 0, 0);
+  });
+
+
+  test('stale not-running flag does not redeploy a live service', () async {
+    final s = svc();
+    store.running[s.id] = false; // stale flag
+    processAlive = true; // but the process is actually alive
+    exitCode = 1;
+    await store.superviseServices(
+        now: DateTime.fromMillisecondsSinceEpoch(9000000));
+    expect(calls['start'] ?? 0, 0);
+    expect(store.running[s.id], isTrue);
+    expect(store.deployments.length, 1, reason: 'no duplicate Building');
+  });
+
+  test('no exit code right after deploy is not a crash', () async {
+    final s = svc();
+    store.running[s.id] = false;
+    processAlive = false;
+    probeOk = false;
+    exitCode = null;
+    s.lastDeployAt = 10000000;
+    await store.superviseServices(
+        now: DateTime.fromMillisecondsSinceEpoch(10010000));
+    expect(calls['start'] ?? 0, 0);
+    expect(s.desiredRunning, isTrue);
+  });
+
+  test('restart budget persists in service JSON', () {
+    final s = svc();
+    s.restartAttempts = 4;
+    s.nextRestartAt = 123456;
+    final restored = Svc.fromJson(s.toJson());
+    expect(restored.restartAttempts, 4);
+    expect(restored.nextRestartAt, 123456);
+  });
+
+  test('native deploy claim denied creates no deployment', () async {
+    final s = svc();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(engine, (call) async {
+      calls[call.method] = (calls[call.method] ?? 0) + 1;
+      return switch (call.method) {
+        'claimDeploy' => 0, // other engine is deploying
+        'logs' => <String>[],
+        _ => true,
+      };
+    });
+    final before = store.deployments.length;
+    final ok = await store.deploy(s, 'Restart policy');
+    expect(ok, isFalse);
+    expect(store.deployments.length, before);
+    expect(calls['start'] ?? 0, 0);
+  });
+
+
+  test('Stop during Building cancels the deploy', () async {
+    final s = svc();
+    final gate = Completer<void>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(engine, (call) async {
+      calls[call.method] = (calls[call.method] ?? 0) + 1;
+      return switch (call.method) {
+        'prepareProject' => () async { await gate.future; return true; }(),
+        'logs' => <String>[],
+        'readFile' => null,
+        'deployCancelled' => 0,
+        _ => true,
+      };
+    });
+    final deploying = store.deploy(s, 'Manual deploy');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(store.deployments.first.status, 'Building');
+    await store.stop(s);
+    gate.complete();
+    await deploying;
+    expect(calls['start'] ?? 0, 0,
+        reason: 'cancelled deploy must not start the service');
+    expect(store.deployments.first.status, 'Removed');
+    expect(s.desiredRunning, isFalse);
+    expect(store.running[s.id], isFalse);
   });
 
   test('UI engine does not supervise while not resumed', () async {

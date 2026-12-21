@@ -336,7 +336,21 @@ MethodChannel(messenger, "railhost/engine")
                         val code = Engine.exitCodes[call.argument<String>("id") ?: ""]
                         ui { result.success(code) }
                     }
-                    "stop" -> { Engine.stopService(ctx, call.argument<String>("id") ?: "",
+                    "claimDeploy" -> ui { result.success(
+                        Engine.claimDeploy(call.argument<String>("id") ?: "")) }
+                    "releaseDeploy" -> {
+                        Engine.releaseDeploy(call.argument<String>("id") ?: "")
+                        ui { result.success(true) } }
+                    "claimSupervise" -> ui { result.success(
+                        Engine.claimSupervise(call.argument<String>("id") ?: "")) }
+                    "releaseSupervise" -> {
+                        Engine.releaseSupervise(call.argument<String>("id") ?: "")
+                        ui { result.success(true) } }
+                    "deployCancelled" -> ui { result.success(
+                        Engine.isDeployCancelled(call.argument<String>("id") ?: "")) }
+                    "stop" -> {
+                        if (call.argument<Boolean>("cancelDeploy") == true) Engine.markDeployCancelled(call.argument<String>("id") ?: "")
+                        Engine.stopService(ctx, call.argument<String>("id") ?: "",
                         call.argument<String>("name") ?: "", call.argument<Int>("port") ?: 0)
                         ui { result.success(true) } }
                     "renameService" -> { val r = Engine.renameServiceFully(ctx,
@@ -533,6 +547,25 @@ object Engine {
     // Last exit code per tracked process, for the restart policy:
     // "On failure" must not restart a clean exit 0, "Always" must.
     val exitCodes = mutableMapOf<String, Int>()
+    // Cross-engine claims: UI and background Flutter engines share
+    // this process and this object, but not their Dart Stores.
+    // Without these, both could deploy/supervise one service at
+    // once, each killing the other's process in a loop.
+    private val deployClaims = mutableSetOf<String>()
+    private val superviseClaims = mutableSetOf<String>()
+    private val cancelledDeploys = mutableSetOf<String>()
+    @Synchronized fun claimDeploy(id: String): Int {
+        if (!deployClaims.add(id)) return 0
+        cancelledDeploys.remove(id)
+        return 1
+    }
+    @Synchronized fun releaseDeploy(id: String) { deployClaims.remove(id) }
+    @Synchronized fun claimSupervise(id: String): Int =
+        if (superviseClaims.add(id)) 1 else 0
+    @Synchronized fun releaseSupervise(id: String) { superviseClaims.remove(id) }
+    @Synchronized fun markDeployCancelled(id: String) { cancelledDeploys.add(id) }
+    @Synchronized fun isDeployCancelled(id: String): Int =
+        if (cancelledDeploys.contains(id)) 1 else 0
     // Per-service network measurement: PRoot shares the Android network
     // namespace, so /proc/net and process io cannot separate services.
     // A local TCP reverse proxy in front of each service counts the bytes
