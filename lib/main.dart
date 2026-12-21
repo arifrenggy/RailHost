@@ -1052,9 +1052,19 @@ wait \$PID
     })));
   }
   bool varsStaged(Svc svc) {
+    // No banner while this service is deploying: the changes are
+    // already being applied, and deploy() clears the staged state
+    // when the attempt starts (see below).
+    if (deploying.contains(svc.id)) return false;
     final wanted = {...sharedVars, ...svc.vars};
     if (wanted.length != svc.appliedVars.length) return true;
     return wanted.entries.any((e) => svc.appliedVars[e.key] != e.value);
+  }
+  // The current variables are the ones this deploy attempt applies.
+  // Marking them attempted up front means a failed deploy does not
+  // bring the banner back; only a later edit stages changes again.
+  void markVarsAttempted(Svc svc) {
+    svc.appliedVars = {...sharedVars, ...svc.vars};
   }
 
   // ---- .env <-> Variables sync (both ways) ----
@@ -1724,6 +1734,11 @@ wait \$PID
     // Single-instance guard: a second Deploy/Restart tap while one is in
     // flight must not spawn a duplicate process fighting for the port.
     if (!deploying.add(svc.id)) return;
+    // Clear staged variable changes as the attempt starts, not only
+    // on success: the banner hides during the deploy and stays gone
+    // if it fails. Editing a variable afterwards stages it again.
+    markVarsAttempted(svc);
+    notifyListeners();
     // A deploy the user asked for sets desired state; the restart
     // policy then owns crashes until a deliberate Stop. A manual
     // deploy also clears the restart budget and failure counters.
@@ -1845,6 +1860,10 @@ wait \$PID
         env.addAll(resolveVars(svc)..removeWhere((k, v) => v.isEmpty));
         env['PORT'] = '${svc.port}';
       }
+      // The process env is final now (including anything preparation
+      // generated into .env and imported above). Snapshot it as the
+      // attempted set; edits after the process starts stage again.
+      markVarsAttempted(svc);
       final seed = switch (svc.kind) {
         'PHP' || 'WordPress' =>
           "test -f index.php || printf '%s' '<h1>${svc.name} is running on RailHost</h1>' > index.php; ",
@@ -1900,7 +1919,9 @@ wait \$PID
             {'id': svc.id, 'name': svc.name, 'port': svc.port});
       }
     } catch (_) { ok = false; }
-    if (ok) svc.appliedVars = {...sharedVars, ...svc.vars};
+    // appliedVars was snapshotted when the attempt started (and when
+    // the env was finalized), success or failure. Do not re-snapshot
+    // here: an edit made while deploying must stage again.
     await snapshotDeploymentLogs(dep, svc);
     dep.status = ok ? 'Active' : 'Failed';
     running[svc.id] = ok;

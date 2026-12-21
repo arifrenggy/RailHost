@@ -262,6 +262,37 @@ void main() {
     expect(find.text('Deploy changes'), findsOneWidget);
   });
 
+  test('staged banner hides during deploy and stays gone after failure',
+      () async {
+    final svc = Svc('a', 'my-app', 'Node.js', 3000, 'node server.mjs',
+        proxyPort: 46767, vars: {'A': '2'}, appliedVars: {'A': '1'});
+    store.services.add(svc);
+    expect(store.varsStaged(svc), isTrue);
+    // While deploying, the banner is hidden.
+    store.deploying.add(svc.id);
+    expect(store.varsStaged(svc), isFalse);
+    store.deploying.remove(svc.id);
+    expect(store.varsStaged(svc), isTrue);
+    // A deploy attempt that fails still clears the staged state.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(engine, (call) async {
+      return switch (call.method) {
+        'ensureRuntime' => false, // deploy fails in Building
+        'logs' => <String>[],
+        _ => null,
+      };
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(engine, null));
+    await store.deploy(svc, 'Variable changes');
+    expect(store.deployments.first.status, 'Failed');
+    expect(store.varsStaged(svc), isFalse);
+    // A new edit stages changes again.
+    svc.vars['A'] = '3';
+    expect(store.varsStaged(svc), isTrue);
+  });
+
   // Regression: Networking showed the internal process port 58499
   // while the address the user opens was the public port 46767, and
   // Save randomized the public port instead of applying the field.
