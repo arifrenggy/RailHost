@@ -100,9 +100,12 @@ lama tanpa menghapus lingkungan Ubuntu atau data di dalamnya.
 - **Runtime**: PHP, Node.js, dan Python, dengan versi yang dapat dipilih.
   Runtime yang sudah terpasang dipakai ulang oleh setiap deployment yang
   membutuhkannya.
-- **Database**: MariaDB, PostgreSQL, dan SQLite sebagai service tersendiri,
-  dengan kredensial yang dibuatkan otomatis, variables koneksi, penjelajah
-  tabel, dan editor query SQL di dalam aplikasi.
+- **Database**: MariaDB, PostgreSQL, SQLite, dan Redis dibuat dari bagian
+  Database di New service, dengan kredensial yang dibuatkan otomatis,
+  variables koneksi, penjelajah tabel, dan editor query SQL di aplikasi.
+- **Templates**: Laravel, Express, Flask, Django, FastAPI, dan Next.js dari
+  bagian Templates di New service. Scaffold, dependensi, dan Variables awal
+  disiapkan saat deploy pertama, dengan progress di log deployment.
 - **Tools**: Git, Nginx, Composer, dan klien tunnel untuk akses publik,
   dipasang saat dibutuhkan agar unduhan aplikasi tetap kecil.
 
@@ -118,8 +121,8 @@ lama tanpa menghapus lingkungan Ubuntu atau data di dalamnya.
   Menyambungkan database juga mengisi variables `DB_*` yang dibaca PHP dan
   Laravel.
 - **Perubahan bertahap.** Variables yang diubah menunggu di balik banner
-  Deploy changes sampai service di-deploy ulang, jadi service yang sedang
-  berjalan tidak berubah di tengah jalan.
+  Deploy changes sampai deploy dicoba. Banner sembunyi selama deploy dan
+  tidak kembali sesudah percobaan gagal; edit baru memunculkannya lagi.
 
 ### Networking, tunnel, dan custom domain
 
@@ -164,7 +167,7 @@ lama tanpa menghapus lingkungan Ubuntu atau data di dalamnya.
 | Antarmuka | Flutter, bahasa Inggris dan Indonesia |
 | Impor proyek | Folder, arsip ZIP, atau file pilihan, hingga 1 GB dan 20.000 file |
 | Runtime | PHP, Node.js, Python, situs statis |
-| Database | MariaDB, PostgreSQL, SQLite |
+| Database | MariaDB, PostgreSQL, SQLite, Redis |
 | Port publik | Satu port tetap per service, 10000–59999 |
 | Akses lokal | Alamat LAN di jaringan Wi-Fi yang sama |
 | Tunnel | Cloudflare quick tunnel, localhost.run, ngrok |
@@ -192,7 +195,7 @@ flowchart TD
     subgraph Ubuntu["Ubuntu 24.04 ARM64 di penyimpanan aplikasi"]
         APPS["/root/apps/&lt;service&gt;<br/>kode proyek"]
         DATA["/root/data/&lt;service&gt;<br/>volume persisten"]
-        DB["MariaDB / PostgreSQL / SQLite"]
+        DB["MariaDB / PostgreSQL / SQLite / Redis"]
         TERM["Sesi terminal PTY"]
     end
 

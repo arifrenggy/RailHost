@@ -96,9 +96,13 @@ Ubuntu environment or the data inside it.
   version selection, and uninstall for each package.
 - **Runtimes**: PHP, Node.js, and Python, with selectable versions. A runtime
   installed once is reused by every deployment that needs it.
-- **Databases**: MariaDB, PostgreSQL, and SQLite as services of their own,
-  with generated credentials, connection variables, a table browser, and a
-  SQL query editor inside the app.
+- **Databases**: MariaDB, PostgreSQL, SQLite, and Redis created from the
+  Database section of New service, with generated credentials, connection
+  variables, a table browser, and a SQL query editor inside the app.
+- **Templates**: Laravel, Express, Flask, Django, FastAPI, and Next.js from
+  the Templates section of New service. The scaffold, dependencies, and
+  starter Variables are set up on first deploy, with progress in the
+  deployment log.
 - **Tools**: Git, Nginx, Composer, and the tunnel clients used for public
   access, installed on demand so the app download stays small.
 
@@ -113,8 +117,8 @@ Ubuntu environment or the data inside it.
   deploy time, so a service follows its database when credentials change.
   Linking a database also fills the `DB_*` variables PHP and Laravel read.
 - **Staged changes.** Edited variables wait behind a Deploy changes banner
-  until the service is redeployed, so a running service is never changed
-  halfway.
+  until a deploy is attempted. The banner hides while deploying and does
+  not return after a failed attempt; a new edit stages changes again.
 
 ### Networking, tunnels, and custom domains
 
@@ -157,7 +161,7 @@ Ubuntu environment or the data inside it.
 | Interface | Flutter, English and Indonesian |
 | Project import | Folder, ZIP archive, or individual files, up to 1 GB and 20,000 files |
 | Runtimes | PHP, Node.js, Python, static sites |
-| Databases | MariaDB, PostgreSQL, SQLite |
+| Databases | MariaDB, PostgreSQL, SQLite, Redis |
 | Public ports | One stable port per service, 10000–59999 |
 | Local access | LAN address on the same Wi-Fi network |
 | Tunnels | Cloudflare quick tunnel, localhost.run, ngrok |
@@ -185,7 +189,7 @@ flowchart TD
     subgraph Ubuntu["Ubuntu 24.04 ARM64 in app storage"]
         APPS["/root/apps/&lt;service&gt;<br/>project code"]
         DATA["/root/data/&lt;service&gt;<br/>persistent volume"]
-        DB["MariaDB / PostgreSQL / SQLite"]
+        DB["MariaDB / PostgreSQL / SQLite / Redis"]
         TERM["PTY terminal sessions"]
     end
 

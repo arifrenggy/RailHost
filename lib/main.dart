@@ -57,6 +57,9 @@ class Svc {
   // is never restarted behind the user's back.
   bool desiredRunning;
   String projectId;
+  // Framework template id (laravel/express/...) whose scaffold is
+  // created on first deploy; empty for imported/empty services.
+  String template;
   Map<String, String> vars;
   Map<String, String> appliedVars;
   Svc(this.id, this.name, this.kind, this.port, this.command,
@@ -68,7 +71,7 @@ class Svc {
       this.customDomain = '', this.cfTunnelToken = '',
       this.customTunnelRunning = false,
       this.desiredRunning = false,
-      this.projectId = '',
+      this.projectId = '', this.template = '',
       Map<String, String>? vars, Map<String, String>? appliedVars})
       : vars = vars ?? {}, appliedVars = appliedVars ?? {};
   bool get isDatabase => kind == 'Database';
@@ -94,7 +97,7 @@ class Svc {
       'customDomain': customDomain, 'cfTunnelToken': cfTunnelToken,
       'customTunnelRunning': customTunnelRunning,
       'desiredRunning': desiredRunning,
-      'projectId': projectId};
+      'projectId': projectId, 'template': template};
   factory Svc.fromJson(Map<String, dynamic> j) => Svc(j['id'], j['name'], j['kind'] ?? 'Service',
       j['port'] ?? 8080, j['command'] ?? '', health: j['health'] ?? '/',
       restart: j['restart'] ?? 'On failure', memLimit: j['mem'] ?? 0,
@@ -118,7 +121,7 @@ class Svc {
       cfTunnelToken: j['cfTunnelToken'] ?? '',
       customTunnelRunning: j['customTunnelRunning'] ?? false,
       desiredRunning: j['desiredRunning'] ?? false,
-      projectId: j['projectId'] ?? '',
+      projectId: j['projectId'] ?? '', template: j['template'] ?? '',
       vars: Map<String, String>.from(j['vars'] ?? {}),
       appliedVars: Map<String, String>.from(j['appliedVars'] ?? j['vars'] ?? {}));
 }
@@ -1835,6 +1838,17 @@ wait \$PID
             {'id': svc.id, 'binary': runtime.$1, 'packages': runtime.$2}) == true;
         if (!installed) throw Exception('runtime install failed');
       }
+      // Framework template: create the scaffold on first deploy,
+      // with progress in this deployment's log, then the normal
+      // preparation below installs its dependencies.
+      if (svc.template.isNotEmpty) {
+        dep.status = 'Building'; notifyListeners();
+        final scaffolded = await engine.invokeMethod('installScript', {
+          'id': svc.id,
+          'script': templateScaffoldScript(svc.template, svc.name),
+        }) == true;
+        if (!scaffolded) throw Exception('template scaffold failed');
+      }
       // .env and Variables stay in sync both ways: import an externally
       // changed .env (or copy .env.example) first, then write Variables
       // back to .env. System variables (PORT etc.) are process env only
@@ -2960,35 +2974,220 @@ class _CanvasPageState extends State<CanvasPage> {
 
 class Template {
   final String name, desc, kind, command; final int port;
-  const Template(this.name, this.desc, this.kind, this.command, this.port);
+  // Framework templates carry an id whose scaffold script runs on
+  // first deploy (see templateScaffoldScript) plus starter Variables.
+  final String id;
+  final Map<String, String> vars;
+  const Template(this.name, this.desc, this.kind, this.command, this.port,
+      {this.id = '', this.vars = const {}});
 }
+// Database choices in New service: name, engine, description.
+const databaseChoices = [
+  ('MariaDB', 'mariadb', 'MySQL-compatible server, MYSQL variables set automatically'),
+  ('PostgreSQL', 'postgresql', 'PostgreSQL server, PG variables set automatically'),
+  ('SQLite', 'sqlite', 'File database in the service volume, DATABASE_URL set'),
+  ('Redis', 'redis', 'In-memory cache and queue store, REDIS_URL set'),
+];
+const frameworkTemplates = [
+  Template('Laravel', 'PHP framework, Composer project with SQLite, ready to deploy',
+      'PHP', 'php artisan serve --host=0.0.0.0 --port=\$PORT', 8000,
+      id: 'laravel', vars: {
+        'APP_ENV': 'production', 'APP_DEBUG': 'false',
+        'DB_CONNECTION': 'sqlite', 'SESSION_DRIVER': 'file',
+        'CACHE_STORE': 'file', 'QUEUE_CONNECTION': 'sync',
+        'RAILHOST_AUTO_MIGRATE': '1',
+      }),
+  Template('Express', 'Node.js API with Express, ready to deploy',
+      'Node.js', 'node server.js', 3000,
+      id: 'express', vars: {'NODE_ENV': 'production'}),
+  Template('Flask', 'Python web app with Flask and Gunicorn',
+      'Python', '.venv/bin/gunicorn app:app --bind 0.0.0.0:\$PORT', 8000,
+      id: 'flask', vars: {'APP_ENV': 'production'}),
+  Template('Django', 'Python framework with SQLite and Gunicorn',
+      'Python', '.venv/bin/gunicorn config.wsgi:application --bind 0.0.0.0:\$PORT', 8000,
+      id: 'django', vars: {
+        'DJANGO_DEBUG': 'false', 'RAILHOST_AUTO_MIGRATE': '1',
+      }),
+  Template('FastAPI', 'Python API with FastAPI and Uvicorn, docs at /docs',
+      'Python', '.venv/bin/uvicorn main:app --host 0.0.0.0 --port \$PORT', 8000,
+      id: 'fastapi', vars: {'APP_ENV': 'production'}),
+  Template('Next.js', 'React framework, production build on first deploy',
+      'Node.js', 'npm run start -- -H 0.0.0.0 -p \$PORT', 3000,
+      id: 'nextjs', vars: {'NODE_ENV': 'production'}),
+];
 const templates = [
   Template('Static Website', 'HTML/CSS/JS served from /root/apps', 'Static', 'python3 -m http.server \$PORT --bind 0.0.0.0', 8080),
   Template('PHP Website', 'PHP built-in server, php-cli installs automatically on first deploy', 'PHP', 'php -S 0.0.0.0:\$PORT', 8080),
   Template('Node.js App', 'Node HTTP server', 'Node.js', 'node server.js', 3000),
   Template('Python App', 'Python HTTP server', 'Python', 'python3 -m http.server \$PORT --bind 0.0.0.0', 8000),
+  ...frameworkTemplates,
   Template('WordPress + MariaDB', 'Guided: install in Console, then deploy', 'WordPress', 'php -S 0.0.0.0:\$PORT', 8080),
   Template('SQLite Database', 'SQLite file database with Database tab and DATABASE_URL', 'Database', '', 0),
   Template('PostgreSQL', 'PostgreSQL service with auto-set PG variables and table browser', 'Database', '', 5432),
   Template('MariaDB', 'MariaDB service with auto-set MYSQL variables and table browser', 'Database', '', 3306),
+  Template('Redis', 'Redis cache service with auto-set REDIS variables', 'Database', '', 6379),
 ];
 Svc? addFromTemplate(Template t) {
   if (t.kind == 'Database') {
     final engine = t.name.toLowerCase().contains('postgres') ? 'postgresql'
-        : t.name.toLowerCase().contains('sqlite') ? 'sqlite' : 'mariadb';
+        : t.name.toLowerCase().contains('sqlite') ? 'sqlite'
+        : t.name.toLowerCase().contains('redis') ? 'redis' : 'mariadb';
     return store.createDatabase(engine);
   }
-  var base = t.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-|-$'), '');
+  var base = t.id.isNotEmpty ? t.id
+      : t.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-|-$'), '');
   var name = base; var i = 2;
   while (store.services.any((s) => s.name == name)) { name = '$base-${i++}'; }
-  final port = store.randomFreePort();
-  final svc = Svc('s${DateTime.now().millisecondsSinceEpoch}', name, t.kind, port, t.command,
-      projectId: store.activeProject.id);
+  final vars = {...t.vars};
+  // Per-service secrets for frameworks that need one from the start.
+  if (t.id == 'django') vars['DJANGO_SECRET_KEY'] = randomDbPassword() + randomDbPassword();
+  if (t.id == 'flask') vars['SECRET_KEY'] = randomDbPassword() + randomDbPassword();
+  final svc = Svc('s${DateTime.now().millisecondsSinceEpoch}', name, t.kind,
+      store.randomFreePort(), t.command,
+      projectId: store.activeProject.id, template: t.id,
+      vars: vars, appliedVars: Map.from(vars));
   store.services.add(svc);
   store.ensureProxyPort(svc);
-  store.log('Created $name from template');
+  store.log('Created $name from template ${t.name}');
   store.save();
   return svc;
+}
+// Scaffold for a framework template, run inside Ubuntu on first
+// deploy with its output in the deployment log. Idempotent: the
+// .railhost-template marker means later deploys skip it, and a
+// failed first attempt can simply be deployed again.
+String templateScaffoldScript(String templateId, String serviceName) {
+  final body = switch (templateId) {
+    'laravel' => r'''
+if [ ! -f artisan ]; then
+  echo "Creating Laravel project with Composer (first deploy can take a few minutes)..."
+  command -v composer >/dev/null 2>&1 || { curl -fsSL -o /usr/local/bin/composer https://getcomposer.org/composer-stable.phar && chmod +x /usr/local/bin/composer; }
+  rm -rf /root/apps/.railhost-laravel-tmp
+  composer create-project --no-interaction --prefer-dist laravel/laravel /root/apps/.railhost-laravel-tmp
+  cp -a /root/apps/.railhost-laravel-tmp/. ./
+  rm -rf /root/apps/.railhost-laravel-tmp
+fi
+[ -f .env ] || cp .env.example .env
+grep -q '^APP_KEY=base64:' .env || php artisan key:generate --force
+sed -i 's/^DB_CONNECTION=.*/DB_CONNECTION=sqlite/; s/^SESSION_DRIVER=.*/SESSION_DRIVER=file/; s/^CACHE_STORE=.*/CACHE_STORE=file/; s/^QUEUE_CONNECTION=.*/QUEUE_CONNECTION=sync/' .env
+mkdir -p database storage/framework/sessions storage/framework/views storage/framework/cache bootstrap/cache
+touch database/database.sqlite
+php artisan migrate --force
+echo "Laravel scaffold ready."
+''',
+    'express' => r'''
+cat > package.json <<'JSON'
+{"name":"express-app","version":"1.0.0","private":true,"scripts":{"start":"node server.js"},"dependencies":{"express":"^4.21.2"}}
+JSON
+cat > server.js <<'JS'
+const express = require('express');
+const app = express();
+app.get('/', (req, res) => res.json({ app: 'Express on RailHost', status: 'ok' }));
+app.listen(process.env.PORT || 3000, '0.0.0.0');
+JS
+echo "Express scaffold ready."
+''',
+    'flask' => r'''
+cat > requirements.txt <<'REQ'
+Flask>=3.1,<4
+gunicorn>=23,<24
+REQ
+cat > app.py <<'PY'
+import os
+from flask import Flask, jsonify
+
+app = Flask(__name__)
+app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "change-me")
+
+@app.get("/")
+def index():
+    return jsonify(app="Flask on RailHost", status="ok")
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
+PY
+echo "Flask scaffold ready."
+''',
+    'django' => r'''
+cat > requirements.txt <<'REQ'
+Django>=5.1,<6
+gunicorn>=23,<24
+REQ
+if [ ! -f manage.py ]; then
+  echo "Installing Django and creating the project..."
+  [ -x .venv/bin/python ] || python3 -m venv .venv
+  .venv/bin/pip install -r requirements.txt
+  .venv/bin/django-admin startproject config .
+  cat >> config/settings.py <<'PY'
+
+import os
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", SECRET_KEY)
+DEBUG = os.environ.get("DJANGO_DEBUG", "false").lower() == "true"
+ALLOWED_HOSTS = ["*"]
+STATIC_ROOT = BASE_DIR / "staticfiles"
+PY
+  cat > config/urls.py <<'PY'
+from django.contrib import admin
+from django.http import JsonResponse
+from django.urls import path
+
+def index(request):
+    return JsonResponse({"app": "Django on RailHost", "status": "ok"})
+
+urlpatterns = [path("", index), path("admin/", admin.site.urls)]
+PY
+fi
+[ -x .venv/bin/python ] || python3 -m venv .venv
+.venv/bin/python manage.py migrate --noinput
+echo "Django scaffold ready."
+''',
+    'fastapi' => r'''
+cat > requirements.txt <<'REQ'
+fastapi>=0.115,<1
+uvicorn[standard]>=0.32,<1
+REQ
+cat > main.py <<'PY'
+from fastapi import FastAPI
+
+app = FastAPI(title="FastAPI on RailHost")
+
+@app.get("/")
+def index():
+    return {"app": "FastAPI on RailHost", "status": "ok"}
+PY
+echo "FastAPI scaffold ready."
+''',
+    'nextjs' => r'''
+mkdir -p app
+cat > package.json <<'JSON'
+{"name":"nextjs-app","version":"1.0.0","private":true,"scripts":{"dev":"next dev","build":"next build","start":"next start"},"dependencies":{"next":"^15.3.0","react":"^19.1.0","react-dom":"^19.1.0"}}
+JSON
+cat > next.config.mjs <<'JS'
+/** @type {import('next').NextConfig} */
+export default {};
+JS
+cat > app/layout.js <<'JS'
+export const metadata = { title: 'Next.js on RailHost' };
+export default function RootLayout({ children }) {
+  return <html lang="en"><body>{children}</body></html>;
+}
+JS
+cat > app/page.js <<'JS'
+export default function Page() {
+  return <main><h1>Next.js on RailHost</h1><p>Status: ok</p></main>;
+}
+JS
+echo "Next.js scaffold ready."
+''',
+    _ => '',
+  };
+  if (body.isEmpty) return '';
+  return 'set -e; mkdir -p /root/apps/$serviceName; cd /root/apps/$serviceName; '
+      'if [ -f .railhost-template ]; then echo "Template scaffold already created."; exit 0; fi; '
+      'echo "Creating $templateId template in /root/apps/$serviceName..."\n'
+      '$body\n'
+      'printf %s ${shellQuote(templateId)} > .railhost-template; '
+      'echo "Template $templateId created. Installing dependencies and deploying..."';
 }
 String aptDo(String pkgs) =>
     'export DEBIAN_FRONTEND=noninteractive; mkdir -p /tmp /var/tmp; '
@@ -3349,8 +3548,13 @@ class _PackagesPageState extends State<PackagesPage> {
             ])),
             SignalButton(t.kind == 'Database' ? 'Create service' : 'Deploy', onTap: () {
               final svc = addFromTemplate(t);
-              if (svc != null && svc.isDatabase) { showServiceSheet(context, svc); }
-              else { widget.done(); }
+              if (svc == null) return;
+              showServiceSheet(context, svc);
+              // Framework and database templates deploy right away;
+              // scaffold and install progress shows in the log.
+              if (svc.isDatabase || svc.template.isNotEmpty) {
+                store.deploy(svc, 'Template: ${t.name}');
+              }
             }),
           ])),
       ]);
@@ -5978,47 +6182,101 @@ void showNewService(BuildContext context) {
     'Python': 'python3 app.py',
     'Static': 'python3 -m http.server \$PORT --bind 0.0.0.0',
   };
+  bool requireUbuntu(BuildContext ctx) {
+    if (store.installed) return true;
+    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+        content: Text('Install Ubuntu first, then create a service.')));
+    return false;
+  }
+  void createDatabase(BuildContext ctx, String engine) {
+    if (!requireUbuntu(ctx)) return;
+    final svc = store.createDatabase(engine);
+    Navigator.pop(ctx);
+    showServiceSheet(context, svc);
+    store.deploy(svc, 'Created database');
+  }
+  void createTemplate(BuildContext ctx, Template t) {
+    if (!requireUbuntu(ctx)) return;
+    final svc = addFromTemplate(t);
+    if (svc == null) return;
+    Navigator.pop(ctx);
+    // Open the service so scaffold/install progress shows in its
+    // deployment log while the first deploy runs.
+    showServiceSheet(context, svc);
+    store.deploy(svc, 'Template: ${t.name}');
+  }
+  Widget sectionTitle(String text) => Padding(
+      padding: const EdgeInsets.only(top: 16, bottom: 4),
+      child: Align(alignment: Alignment.centerLeft,
+          child: Text(text, style: const TextStyle(
+              fontSize: 15, fontWeight: FontWeight.w700))));
+  Widget choiceRow(String title, String desc, String button,
+      VoidCallback onTap) =>
+      Padding(padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(children: [
+            Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(desc, style: const TextStyle(color: muted, fontSize: 12)),
+            ])),
+            const SizedBox(width: 8),
+            SignalButton(button, onTap: onTap),
+          ]));
   showDialog(context: context, builder: (ctx) => StatefulBuilder(
     builder: (ctx, setState) => AlertDialog(
       backgroundColor: panel, title: const Text('New service'),
-      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Import your project folder, ZIP, or files. RailHost copies it into Ubuntu, detects PHP / Node.js / Python / static, and deploys it.',
-            style: TextStyle(color: muted, fontSize: 13)),
-        const SizedBox(height: 10),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          SignalButton('Select project folder', icon: Icons.folder_open, onTap: () =>
-              importNew(ctx, 'importFolder')),
-          GhostButton('Import ZIP', onTap: () => importNew(ctx, 'importZip')),
-          GhostButton('Select files', onTap: () => importNew(ctx, 'importFiles')),
-        ]),
-        const Padding(padding: EdgeInsets.symmetric(vertical: 12),
-            child: Row(children: [
-              Expanded(child: Divider(color: line)),
-              Padding(padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text('or create empty', style: TextStyle(color: muted, fontSize: 12))),
-              Expanded(child: Divider(color: line)),
-            ])),
-        TextField(controller: nameC,
-            decoration: InputDecoration(labelText: store.tr('Service name', 'Nama service'))),
-        const SizedBox(height: 10),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final k in ['PHP', 'Node.js', 'Python', 'Static'])
-            InkWell(onTap: () => setState(() => kind = k),
-              child: Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: BoxDecoration(
-                      color: kind == k ? signal : card,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: line)),
-                  child: Text(k, style: TextStyle(
-                      color: kind == k ? const Color(0xFF171207) : muted, fontSize: 13)))),
-        ]),
-        const Padding(padding: EdgeInsets.only(top: 10),
-            child: Text('Port is chosen randomly. Start command can be changed later in Settings > Advanced.',
-                style: TextStyle(color: muted, fontSize: 12))),
-      ])),
+      content: SizedBox(width: double.maxFinite,
+        child: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min, children: [
+          const Align(alignment: Alignment.centerLeft,
+              child: Text('Import your project folder, ZIP, or files. RailHost copies it into Ubuntu, detects PHP / Node.js / Python / static, and deploys it.',
+                  style: TextStyle(color: muted, fontSize: 13))),
+          const SizedBox(height: 10),
+          Align(alignment: Alignment.centerLeft,
+              child: Wrap(spacing: 8, runSpacing: 8, children: [
+                SignalButton('Select project folder', icon: Icons.folder_open,
+                    onTap: () => importNew(ctx, 'importFolder')),
+                GhostButton('Import ZIP', onTap: () => importNew(ctx, 'importZip')),
+                GhostButton('Select files', onTap: () => importNew(ctx, 'importFiles')),
+              ])),
+          sectionTitle('Database'),
+          const Align(alignment: Alignment.centerLeft,
+              child: Text('Created with connection Variables set. Link it from an app service Variables.',
+                  style: TextStyle(color: muted, fontSize: 12))),
+          for (final (name, engine, desc) in databaseChoices)
+            choiceRow(name, desc, 'Create',
+                () => createDatabase(ctx, engine)),
+          sectionTitle('Templates'),
+          const Align(alignment: Alignment.centerLeft,
+              child: Text('Scaffold, dependencies, and Variables are set up on first deploy. Progress shows in the deployment log.',
+                  style: TextStyle(color: muted, fontSize: 12))),
+          for (final t in frameworkTemplates)
+            choiceRow(t.name, t.desc, 'Create',
+                () => createTemplate(ctx, t)),
+          sectionTitle(store.tr('Create empty', 'Buat kosong')),
+          TextField(controller: nameC,
+              decoration: InputDecoration(labelText: store.tr('Service name', 'Nama service'))),
+          const SizedBox(height: 10),
+          Align(alignment: Alignment.centerLeft,
+              child: Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final k in ['PHP', 'Node.js', 'Python', 'Static'])
+                  InkWell(onTap: () => setState(() => kind = k),
+                    child: Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                            color: kind == k ? signal : card,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: line)),
+                        child: Text(k, style: TextStyle(
+                            color: kind == k ? const Color(0xFF171207) : muted, fontSize: 13)))),
+              ])),
+          const Padding(padding: EdgeInsets.only(top: 10),
+              child: Align(alignment: Alignment.centerLeft,
+                  child: Text('Port is chosen randomly. Start command can be changed later in Settings > Advanced.',
+                      style: TextStyle(color: muted, fontSize: 12)))),
+        ]))),
       actions: [
         GhostButton('Cancel', onTap: () => Navigator.pop(ctx)),
-        SignalButton('Create', onTap: () {
+        SignalButton('Create empty', onTap: () {
           final name = nameC.text.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9-]+'), '-');
           if (name.isEmpty) return;
           final created = Svc('s${DateTime.now().millisecondsSinceEpoch}', name, kind,
