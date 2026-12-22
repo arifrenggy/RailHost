@@ -166,9 +166,12 @@ jobs:
               cre=[n for n in nodes if n[0]=='Create']
               if exp and cre:
                   y=exp[0][2]; best=min(cre,key=lambda c:abs(c[2]-y))
-                  print('tap Create row',best,'template y',y)
-                  subprocess.run(['adb','-s','localhost:5555','shell','input','tap',str(best[1]),str(best[2])])
-                  break
+                  if abs(best[2]-y) <= 90 and 80 < best[2] < 1150:
+                      print('tap Create row',best,'template y',y)
+                      subprocess.run(['adb','-s','localhost:5555','shell','input','tap',str(best[1]),str(best[2])])
+                      break
+                  print('row not aligned yet',best,'template y',y,'scrolling')
+              subprocess.run(['adb','-s','localhost:5555','shell','input','swipe','360','750','360','450','600'])
               time.sleep(2)
           else: print('ROW NOT FOUND')
           PYEOF
