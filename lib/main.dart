@@ -664,7 +664,44 @@ class Store extends ChangeNotifier {
     }));
     notifyListeners();
   }
-  void log(String msg) { activity.insert(0, '${DateTime.now().millisecondsSinceEpoch}|$msg'); save(); }
+  // Every known secret value, for masking logs before they are
+  // shown, copied, shared or persisted with a deployment.
+  List<String> secretValues() {
+    final out = <String>{};
+    final keyLike = RegExp(r'(KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH)',
+        caseSensitive: false);
+    for (final svc in services) {
+      for (final v in [svc.dbPassword, svc.ngrokToken, svc.cfTunnelToken]) {
+        if (v.length >= 4) out.add(v);
+      }
+      for (final e in {...svc.vars, ...sharedVars}.entries) {
+        if (keyLike.hasMatch(e.key) && e.value.length >= 4 &&
+            !e.value.contains(r'${{')) {
+          out.add(e.value);
+        }
+      }
+    }
+    return out.toList()..sort((a, b) => b.length.compareTo(a.length));
+  }
+  String maskSecrets(String line) {
+    var out = line;
+    for (final secret in secretValues()) {
+      out = out.replaceAll(secret, '[secret hidden]');
+      out = out.replaceAll(Uri.encodeComponent(secret), '[secret hidden]');
+    }
+    // URL credentials nobody registered as a variable.
+    out = out.replaceAllMapped(
+        RegExp(r'://([^:/@\s]+):([^@\s]+)@'),
+        (m) => '://${m.group(1)}:[secret hidden]@');
+    return out;
+  }
+  List<String> maskSecretLines(List<String> lines) =>
+      lines.map(maskSecrets).toList();
+  void log(String msg) {
+    activity.insert(
+        0, '${DateTime.now().millisecondsSinceEpoch}|${maskSecrets(msg)}');
+    save();
+  }
   Future<void> refreshInfo() async {
     if (backgroundMode) await reloadStateIfNewer();
     try {
@@ -1148,12 +1185,12 @@ PID=\$!
 trap 'kill \$PID 2>/dev/null' TERM INT
 for i in \$(seq 1 90); do
   \$ADMIN --socket=/run/mysqld/$name.sock -uroot ping >/dev/null 2>&1 && break
-  MYSQL_PWD='$pass' \$ADMIN --socket=/run/mysqld/$name.sock -uroot ping >/dev/null 2>&1 && break
+  MYSQL_PWD="$MYSQLPASSWORD" \$ADMIN --socket=/run/mysqld/$name.sock -uroot ping >/dev/null 2>&1 && break
   kill -0 \$PID 2>/dev/null || { echo "MariaDB exited during startup"; exit 1; }
   sleep 1
 done
-SQL="CREATE DATABASE IF NOT EXISTS \\\`${t.dbName}\\\`; CREATE USER IF NOT EXISTS '${t.dbUser}'@'localhost' IDENTIFIED BY '$pass'; ALTER USER '${t.dbUser}'@'localhost' IDENTIFIED BY '$pass'; CREATE USER IF NOT EXISTS '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '$pass'; ALTER USER '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '$pass'; ALTER USER 'root'@'localhost' IDENTIFIED BY '$pass'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'localhost'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'127.0.0.1'; FLUSH PRIVILEGES;"
-\$CLIENT --socket=/run/mysqld/$name.sock -uroot -e "\$SQL" 2>/dev/null || MYSQL_PWD='$pass' \$CLIENT --socket=/run/mysqld/$name.sock -uroot -e "\$SQL" || { echo "MariaDB setup failed"; kill \$PID 2>/dev/null; exit 1; }
+SQL="CREATE DATABASE IF NOT EXISTS \\\`${t.dbName}\\\`; CREATE USER IF NOT EXISTS '${t.dbUser}'@'localhost' IDENTIFIED BY '$MYSQLPASSWORD'; ALTER USER '${t.dbUser}'@'localhost' IDENTIFIED BY '$MYSQLPASSWORD'; CREATE USER IF NOT EXISTS '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '$MYSQLPASSWORD'; ALTER USER '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '$MYSQLPASSWORD'; ALTER USER 'root'@'localhost' IDENTIFIED BY '$MYSQLPASSWORD'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'localhost'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'127.0.0.1'; FLUSH PRIVILEGES;"
+\$CLIENT --socket=/run/mysqld/$name.sock -uroot -e "\$SQL" 2>/dev/null || MYSQL_PWD="$MYSQLPASSWORD" \$CLIENT --socket=/run/mysqld/$name.sock -uroot -e "\$SQL" || { echo "MariaDB setup failed"; kill \$PID 2>/dev/null; exit 1; }
 echo "MariaDB ready: database ${t.dbName}, user ${t.dbUser}, port \$PORT"
 wait \$PID
 """,
@@ -1168,7 +1205,7 @@ chmod 700 /root/data/$name/postgres 2>/dev/null || true
 run_pg() { if [ "\$(id -u)" = 0 ] && command -v setpriv >/dev/null 2>&1; then setpriv --reuid=1000 --regid=1000 --clear-groups "\$@"; else "\$@"; fi; }
 if [ ! -s /root/data/$name/postgres/PG_VERSION ]; then
   echo "Initializing PostgreSQL data directory for $name..."
-  printf '%s' '$pass' > /tmp/pgpass-$name; chmod 600 /tmp/pgpass-$name
+  printf '%s' "$PGPASSWORD" > /tmp/pgpass-$name; chmod 600 /tmp/pgpass-$name
   run_pg initdb -D /root/data/$name/postgres -U ${t.dbUser} --pwfile=/tmp/pgpass-$name --auth-host=scram-sha-256 --auth-local=trust
   rm -f /tmp/pgpass-$name
 fi
@@ -1181,9 +1218,9 @@ for i in \$(seq 1 90); do
   kill -0 \$PID 2>/dev/null || { echo "PostgreSQL exited during startup"; exit 1; }
   sleep 1
 done
-export PGPASSWORD='$pass'
+# PGPASSWORD arrives in the process environment
 psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p \$PORT -U ${t.dbUser} -d postgres -tc "SELECT 1 FROM pg_database WHERE datname='${t.dbName}'" | grep -q 1 || psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p \$PORT -U ${t.dbUser} -d postgres -c 'CREATE DATABASE "${t.dbName}"'
-psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p \$PORT -U ${t.dbUser} -d postgres -c "ALTER USER ${t.dbUser} PASSWORD '$pass'" || { echo "PostgreSQL setup failed"; kill \$PID 2>/dev/null; exit 1; }
+psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p \$PORT -U ${t.dbUser} -d postgres -c "ALTER USER ${t.dbUser} PASSWORD '$PGPASSWORD'" || { echo "PostgreSQL setup failed"; kill \$PID 2>/dev/null; exit 1; }
 echo "PostgreSQL ready: database ${t.dbName}, user ${t.dbUser}, port \$PORT"
 wait \$PID
 """,
@@ -1496,7 +1533,7 @@ wait \$PID
         'curl -fsSL https://ngrok-agent.s3.amazonaws.com/ngrok.asc | tee /etc/apt/trusted.gpg.d/ngrok.asc >/dev/null; '
         'echo "deb https://ngrok-agent.s3.amazonaws.com buster main" > /etc/apt/sources.list.d/ngrok.list; '
         'apt-get -o APT::Sandbox::User=root update && DEBIAN_FRONTEND=noninteractive apt-get -o APT::Sandbox::User=root install -y ngrok; }; '
-        'ngrok config add-authtoken ${shellQuote(svc.ngrokToken)}; '
+        'ngrok config add-authtoken "\$NGROK_AUTHTOKEN"; '
         'echo "Connecting to ngrok..."; '
         'exec ngrok http $port --log=stdout',
       _ =>
@@ -1515,7 +1552,10 @@ wait \$PID
     notifyListeners();
     final ok = await engine.invokeMethod('start', {
       'id': tid, 'name': 'tunnel-${svc.name}', 'port': 0,
-      'command': tunnelCommand(svc, provider), 'env': <String, String>{},
+      'command': tunnelCommand(svc, provider),
+        'env': provider == 'ngrok'
+            ? {'NGROK_AUTHTOKEN': svc.ngrokToken}
+            : <String, String>{},
     }) == true;
     if (!ok) {
       tunnelLog[svc.id] = ['Tunnel process did not start.'];
@@ -1533,7 +1573,10 @@ wait \$PID
         lines = List<String>.from(
             await engine.invokeMethod('logs', {'id': tid}) ?? []);
       } catch (_) {}
-      tunnelLog[svc.id] = lines.length > 8 ? lines.sublist(lines.length - 8) : lines;
+      final maskedLines = maskSecretLines(lines);
+        tunnelLog[svc.id] = maskedLines.length > 8
+            ? maskedLines.sublist(maskedLines.length - 8)
+            : maskedLines;
       tunnelStatus[svc.id] =
           'Opening $label… ${i + 1}s / ${tunnelAttemptTimeout.inSeconds}s'
           '${lines.isEmpty ? '' : ' — ${lines.last}'}';
@@ -1985,8 +2028,9 @@ wait \$PID
       final lines = List<String>.from(
           await engine.invokeMethod('logs', {'id': svc.id}) ?? []);
       if (lines.isNotEmpty) {
-        dep.logs = lines.length <= 2000
-            ? lines : lines.sublist(lines.length - 2000);
+        final masked = maskSecretLines(lines);
+        dep.logs = masked.length <= 2000
+            ? masked : masked.sublist(masked.length - 2000);
       }
     } catch (_) {}
   }

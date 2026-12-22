@@ -121,4 +121,21 @@ void main() {
     expect(pg.command, isNot(contains('-h 0.0.0.0')));
     expect(pg.vars['DATABASE_PUBLIC_URL'], contains('@127.0.0.1:'));
   });
+
+  test('database commands carry no password and logs mask secrets', () {
+    final db = store.createDatabase('mariadb');
+    expect(db.command, isNot(contains(db.dbPassword)));
+    expect(db.command, contains('MYSQLPASSWORD'));
+    final pg = store.createDatabase('postgresql');
+    expect(pg.command, isNot(contains(pg.dbPassword)));
+    final app = Svc('a1', 'app', 'Node.js', 3000, 'node server.js',
+        vars: {'API_KEY': 'supersecretvalue'});
+    store.services.add(app);
+    expect(store.maskSecrets('key is supersecretvalue ok'),
+        'key is [secret hidden] ok');
+    expect(store.maskSecrets('mysql://user:hunter2@127.0.0.1/db'),
+        'mysql://user:[secret hidden]@127.0.0.1/db');
+    expect(store.maskSecrets('db pass ${db.dbPassword}'),
+        'db pass [secret hidden]');
+  });
 }
