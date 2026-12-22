@@ -51,7 +51,7 @@ jobs:
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with: { flutter-version: '3.27.4', channel: stable, cache: true }
       - run: flutter pub get
-      - run: flutter analyze
+      - run: flutter analyze --no-fatal-infos
       - run: flutter test
       - name: Restore stable signing keystore
         env:

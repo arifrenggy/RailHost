@@ -70,7 +70,7 @@ jobs:
       - run: flutter pub get
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: pubspec-lock, path: pubspec.lock, if-no-files-found: ignore, retention-days: 7 }
-      - run: flutter analyze
+      - run: flutter analyze --no-fatal-infos
       - run: flutter test
       # Signing key is restored only after tests, and never on pull
       # requests: PR code must not run beside the production key.

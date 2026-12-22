@@ -1207,7 +1207,6 @@ class Store extends ChangeNotifier {
   // start, so a password changed in Settings takes effect on redeploy.
   String dbCommand(Svc t) {
     final name = t.name;
-    final pass = t.dbPassword.replaceAll("'", "'\\''");
     return switch (t.dbEngine) {
       'mariadb' => """
 export HOSTNAME=railhost
@@ -2164,13 +2163,14 @@ wait \$PID
       return;
     }
     final env = <String, String>{
-      'PORT': '${svc.port}',
       'HOST': '0.0.0.0',
       'NODE_ENV': 'production',
       'RAILHOST_SERVICE_NAME': svc.name,
       'RAILHOST_ENVIRONMENT': environment,
       'RAILHOST_VOLUME_PATH': '/root/data/${svc.name}',
       ...userVars..removeWhere((k, v) => v.isEmpty),
+      // PORT always follows the service port, even if a variable
+      // tried to set another one.
       'PORT': '${svc.port}',
     };
     // Install the runtime the template needs before starting it. Ubuntu Base
@@ -3252,7 +3252,6 @@ class _ProjectsPageState extends State<ProjectsPage> {
   }
   @override
   Widget build(BuildContext context) {
-    final online = store.services.where((s) => store.running[s.id] == true).length;
     return ListView(padding: const EdgeInsets.symmetric(vertical: 16), children: [
       Row(children: [
         Text(store.tr('Projects','Proyek'), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
@@ -4935,7 +4934,6 @@ class _VariablesTabState extends State<VariablesTab> {
       if (mounted) setState(() => envStatus = msg);
     }).catchError((Object e) {
       if (mounted) setState(() => envStatus = 'Env sync failed: $e');
-      return '';
     });
   }
   Future<void> persistVars({String? existing}) async {
