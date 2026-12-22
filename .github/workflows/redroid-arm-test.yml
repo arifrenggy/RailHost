@@ -40,10 +40,38 @@ jobs:
           gh release download v0.1.1 --repo arifrenggy/RailHost --pattern '*.apk' --dir .
           ls -lh *.apk
           adb -s localhost:5555 install -r *.apk
-      - name: Launch RailHost and capture
+      - name: Launch RailHost, install Ubuntu, capture
         run: |
+          cat > /tmp/tap.py <<'PYEOF'
+          import re,subprocess,sys,time
+          target=sys.argv[1]; timeout=int(sys.argv[2]) if len(sys.argv)>2 else 60
+          end=time.time()+timeout
+          while time.time()<end:
+            subprocess.run(['adb','-s','localhost:5555','shell','uiautomator','dump','/sdcard/window_dump.xml'],capture_output=True)
+            xml=subprocess.run(['adb','-s','localhost:5555','exec-out','cat','/sdcard/window_dump.xml'],capture_output=True,text=True).stdout
+            for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',xml):
+              if target.lower() in m.group(1).lower():
+                x=(int(m.group(2))+int(m.group(4)))//2; y=(int(m.group(3))+int(m.group(5)))//2
+                print(f'tap {target!r} at {x},{y} text={m.group(1)!r}')
+                subprocess.run(['adb','-s','localhost:5555','shell','input','tap',str(x),str(y)])
+                sys.exit(0)
+            time.sleep(3)
+          print(f'NOT FOUND: {target}'); sys.exit(1)
+          PYEOF
+          adb -s localhost:5555 shell pm grant com.railhost.arifrenggy android.permission.POST_NOTIFICATIONS || true
+          adb -s localhost:5555 shell dumpsys deviceidle whitelist +com.railhost.arifrenggy || true
           adb -s localhost:5555 shell am start -n com.railhost.arifrenggy/.MainActivity
-          sleep 15
+          sleep 10
+          python3 /tmp/tap.py ALLOW 30 || true
+          sleep 3
+          python3 /tmp/tap.py "Install Ubuntu" 60
+          for i in $(seq 1 40); do
+            sleep 10
+            adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+            TXT=$(adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml 2>/dev/null | grep -o 'text="[^"]*"' | head -20)
+            echo "wait $i: $TXT" | head -c 600; echo
+            echo "$TXT" | grep -qiE 'Projects|New service|Packages' && break
+          done
           adb -s localhost:5555 exec-out screencap -p > railhost-redroid.png
           adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml
           adb -s localhost:5555 pull /sdcard/window_dump.xml . || true
