@@ -69,4 +69,12 @@ void main() {
     expect(dart, contains('rm -rf /usr/local/lib/node_modules/npm'));
     expect(dart, contains('npm health check passed'));
   });
+
+  test('package.json in a PHP project installs Node before JS step', () {
+    final kotlin = File(
+            'android/app/src/main/kotlin/com/railhost/arifrenggy/MainActivity.kt')
+        .readAsStringSync();
+    expect(kotlin, contains('File(dir, "package.json").exists()'));
+    expect(kotlin, contains('!ensureNode(c, id)'));
+  });
 }

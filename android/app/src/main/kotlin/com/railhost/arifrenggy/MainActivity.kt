@@ -1124,6 +1124,15 @@ object Engine {
         val markers = listOf("package.json", "composer.json", "requirements.txt",
             "pyproject.toml", "setup.py", "Pipfile", "manage.py", "artisan")
         if (markers.none { File(dir, it).exists() }) return true
+        // A PHP/Python project can still carry package.json (Laravel
+        // ships Vite). The JS step below assumes node+npm exist;
+        // without this it died with "npm: not found" on a fresh
+        // Ubuntu where only PHP had been installed.
+        if (File(dir, "package.json").exists() && !ensureNode(c, id)) {
+            appendLog(id, "Node.js is required by this project's " +
+                "package.json but could not be installed.")
+            return false
+        }
         val safe = sanitizeName(name)
         val d = "${'$'}"
         val script = """
