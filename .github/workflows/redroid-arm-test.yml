@@ -207,12 +207,42 @@ jobs:
             sleep 2
           done
           sort -u deployment-log.txt | head -200
+          # The log view's selectable text is not in the UI dump.
+          # The debug test APK is debuggable, so read the saved
+          # deployment logs straight from SharedPreferences; this
+          # is the real tail that explains a FAILED deployment.
+          if adb -s localhost:5555 exec-out run-as com.railhost.arifrenggy cat shared_prefs/FlutterSharedPreferences.xml > /tmp/prefs.xml 2>/dev/null && [ -s /tmp/prefs.xml ]; then
+            python3 - <<'PYEOF'
+          import json,xml.etree.ElementTree as ET
+          root=ET.parse('/tmp/prefs.xml').getroot()
+          raw=None
+          for e in root:
+              if e.get('name')=='flutter.state':
+                  raw=e.text
+          state=json.loads(raw)
+          lines=[]
+          for dep in state.get('deployments',[]):
+              lines.append(f"=== {dep.get('status')} {dep.get('trigger')} ===")
+              lines.extend(dep.get('logs',[]))
+          open('deployment-log.txt','w').write('\n'.join(lines))
+          print('\n'.join(lines[-80:]))
+          PYEOF
+          fi
+          tail -80 deployment-log.txt
           adb -s localhost:5555 exec-out screencap -p > railhost-logs.png || true
           adb -s localhost:5555 exec-out screencap -p > railhost-redroid.png
           adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml
           adb -s localhost:5555 pull /sdcard/window_dump.xml . || true
           adb -s localhost:5555 logcat -d > logcat.txt || true
           tail -50 logcat.txt
+          # A green workflow must mean the template actually came
+          # Online, not merely that the automation ran.
+          if grep -q 'Online' window_dump.xml; then
+            echo "TEMPLATE ONLINE: $TEMPLATE"
+          else
+            echo "TEMPLATE NOT ONLINE: $TEMPLATE"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
