@@ -141,7 +141,7 @@ void main() {
     for (final provider in Store.tunnelChoices.keys) {
       final pkg = store.tunnelPackage(provider);
       expect(pkg, isNotNull, reason: provider);
-      expect(tunnelToolPackages.contains(pkg), isTrue, reason: provider);
+      expect(tunnelToolPackages.contains(pkg!), isTrue, reason: provider);
       expect(pkg.options.first.script.isNotEmpty ||
           pkg.packages.isNotEmpty, isTrue, reason: provider);
     }
