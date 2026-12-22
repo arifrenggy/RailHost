@@ -2138,6 +2138,8 @@ object Engine {
             }
             return Triple("Node.js", cmd, 3000)
         }
+        if (has("go.mod") || names.any { it.lowercase().endsWith(".go") })
+            return Triple("Go", "go run .", 8080)
         if (has("manage.py")) return Triple("Python", "python3 manage.py runserver 0.0.0.0:\$PORT", 8000)
         if (has("requirements.txt") || has("pyproject.toml") || names.any { it.lowercase().endsWith(".py") }) {
             val entry = listOf("app.py", "main.py", "server.py", "wsgi.py").firstOrNull { has(it) }

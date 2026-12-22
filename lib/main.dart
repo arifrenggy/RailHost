@@ -1490,9 +1490,9 @@ wait \$PID
     'localhost.run': 'localhost.run - no login, random address',
     'ngrok': 'ngrok - needs your own token, random address',
   };
-  // Tunnel provider -> Packages entry that installs its tool into
-  // Ubuntu. Explicit Install buttons (Packages > Tools and Settings >
-  // Networking) instead of bundling binaries in the APK.
+  // Tunnel provider -> tool that installs into Ubuntu on demand.
+  // Explicit Install button in Settings > Networking instead of
+  // bundling binaries in the APK. Not shown on the Packages page.
   static const tunnelPackages = <String, String>{
     'cloudflare': 'Cloudflared',
     'localhost.run': 'OpenSSH client',
@@ -1500,7 +1500,7 @@ wait \$PID
   };
   Pkg? tunnelPackage(String provider) {
     final name = tunnelPackages[provider];
-    for (final pkg in packages) {
+    for (final pkg in tunnelToolPackages) {
       if (pkg.name == name) return pkg;
     }
     return null;
@@ -2137,6 +2137,7 @@ wait \$PID
                 'php-cli php-mbstring php-xml php-curl php-zip php-mysql php-sqlite3 php-gd php-intl php-bcmath curl ca-certificates unzip git'),
             'Node.js' => ('node', 'nodejs npm'),
             'Python' || 'Static' => ('python3', 'python3 python3-venv python3-pip'),
+            'Go' => ('go', 'golang-go'),
             _ => ('', ''),
           };
     var ok = false;
@@ -2198,6 +2199,8 @@ wait \$PID
           "test -f index.html || printf '%s' '<h1>${svc.name} is running on RailHost</h1>' > index.html; ",
         'Node.js' =>
           "test -f server.js || printf '%s' \"require('http').createServer((q,r)=>r.end('${svc.name} is running on RailHost')).listen(process.env.PORT||3000,'0.0.0.0')\" > server.js; ",
+        'Go' =>
+          "test -f main.go || printf '%s\\n' 'package main' 'import (\"fmt\"; \"net/http\"; \"os\")' 'func main(){ p:=os.Getenv(\"PORT\"); if p==\"\" { p=\"8080\" }; http.HandleFunc(\"/\", func(w http.ResponseWriter, r *http.Request){ fmt.Fprintln(w, \"${svc.name} is running on RailHost\") }); http.ListenAndServe(\":\"+p, nil) }' > main.go; test -f go.mod || go mod init ${svc.name} >/dev/null 2>&1; ",
         'Python' =>
           "test -f app.py || printf '%s\\n' 'import os,http.server' \"http.server.HTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),http.server.SimpleHTTPRequestHandler).serve_forever()\" > app.py; ",
         _ => '',
@@ -2300,7 +2303,7 @@ wait \$PID
       pkgVersions[pkg.name] ?? pkg.options.first.label;
   Future<void> refreshPackages() async {
     if (!installed) return;
-    for (final pkg in packages) {
+    for (final pkg in [...packages, ...tunnelToolPackages]) {
       try {
         final r = Map<dynamic, dynamic>.from(await engine.invokeMethod(
             'packageStatus', {'binary': pkg.binary, 'versionCmd': pkg.versionCmd}) ?? {});
@@ -2349,6 +2352,7 @@ wait \$PID
           'PHP' => svc.kind == 'PHP' || svc.kind == 'WordPress',
           'Node.js' => svc.kind == 'Node.js',
           'Python 3' => svc.kind == 'Python' || svc.kind == 'Static',
+          'Go' => svc.kind == 'Go',
           'MariaDB' => svc.isDatabase && svc.dbEngine == 'mariadb',
           'PostgreSQL' => svc.isDatabase && svc.dbEngine == 'postgresql',
           'SQLite' => svc.isDatabase && svc.dbEngine == 'sqlite',
@@ -2601,7 +2605,8 @@ class RailHostApp extends StatelessWidget {
 
 IconData kindIcon(String kind) => switch (kind) {
       'Database' => Icons.storage, 'PHP' || 'WordPress' => Icons.language,
-      'Node.js' => Icons.code, 'Python' => Icons.terminal, _ => Icons.dns,
+      'Node.js' => Icons.code, 'Python' => Icons.terminal,
+      'Go' => Icons.bolt, _ => Icons.dns,
     };
 String fmtBytes(num b) => b >= 1e9 ? '${(b / 1e9).toStringAsFixed(1)} GB'
     : b >= 1e6 ? '${(b / 1e6).toStringAsFixed(0)} MB' : '$b B';
@@ -3602,14 +3607,15 @@ class PkgVersion {
 }
 class Pkg {
   final String name, desc, binary, packages, versionCmd, kind, command;
-  // Packages page grouping: Runtime (PHP/Node/Python), Database, Tools
-  // (Git, Composer, tunnel tools, ...).
+  // Packages page grouping: Runtime and Database only. Tools such
+  // as git/curl/composer/tunnel agents install automatically with
+  // Ubuntu or on first use, not as a shopping list.
   final String group;
   final int port;
   final List<PkgVersion> versions;
   const Pkg(this.name, this.desc, this.binary, this.packages, this.versionCmd,
       {this.kind = '', this.command = '', this.port = 0,
-      this.group = 'Tools', this.versions = const []});
+      this.group = 'Runtime', this.versions = const []});
   List<PkgVersion> get options =>
       versions.isEmpty ? const [PkgVersion('Ubuntu default')] : versions;
 }
@@ -3642,6 +3648,10 @@ final packages = [
     PkgVersion('3.13', pythonScript('3.13', ppa: true)),
     PkgVersion('3.11', pythonScript('3.11', ppa: true)),
   ]),
+  Pkg('Go', 'Go runtime for compiled web services', 'go', 'golang-go',
+      'go version', group: 'Runtime', versions: [
+    PkgVersion('Ubuntu default', aptDo('golang-go') + ' && go version'),
+  ]),
   Pkg('MariaDB', 'MySQL-compatible database server', 'mariadbd',
       'mariadb-server mariadb-client', 'mariadbd --version',
       kind: 'Database', group: 'Database', port: 3306, versions: [
@@ -3659,15 +3669,11 @@ final packages = [
       'redis-server --version', kind: 'Database', group: 'Database', port: 6379, versions: [
     PkgVersion('7.0 (Ubuntu)', aptDo('redis-server')),
   ]),
-  Pkg('Git', 'Clone and update projects from repositories', 'git', 'git',
-      'git --version'),
-  Pkg('Nginx', 'Web server and reverse proxy', 'nginx', 'nginx', 'nginx -v 2>&1'),
-  Pkg('Composer', 'PHP dependency manager', 'composer', 'composer',
-      'composer --version 2>/dev/null | head -1'),
-  // Tunnel tools are installed into Ubuntu on demand (explicit Install
-  // button here and in service Settings > Networking), not bundled in
-  // the APK: bundling every tunnel binary would bloat the download and
-  // freeze their versions. Start tunnel still auto-installs as fallback.
+];
+// Tunnel agents: installed from service Settings > Networking or
+// automatically on first tunnel start. Deliberately not part of
+// the Packages page (Runtime + Database only).
+final tunnelToolPackages = [
   Pkg('Cloudflared', 'Cloudflare quick tunnel, no login', 'cloudflared',
       'cloudflared', 'cloudflared --version', versions: [
     PkgVersion('Latest', 'curl -fsSL --connect-timeout 15 --max-time 180 '
@@ -3726,11 +3732,11 @@ String uninstallScript(Pkg pkg) => switch (pkg.name) {
           'command -v ${pkg.binary} >/dev/null 2>&1 && exit 1 '
           '|| echo ${pkg.name} removed',
     };
-const packageGroups = ['Runtime', 'Database', 'Tools'];
+const packageGroups = ['Runtime', 'Database'];
 String packageGroupDesc(String group) => switch (group) {
       'Runtime' => 'Languages that run your project code.',
       'Database' => 'Database servers; Create service makes one you can link.',
-      _ => 'Helpers: Git, Composer, web server and tunnel tools.',
+      _ => '',
     };
 class PackagesPage extends StatefulWidget {
   final VoidCallback done;
@@ -6534,6 +6540,7 @@ void showNewService(BuildContext context) {
     'Node.js': 'node server.js',
     'Python': 'python3 app.py',
     'Static': 'python3 -m http.server \$PORT --bind 0.0.0.0',
+    'Go': 'go run .',
   };
   bool requireUbuntu(BuildContext ctx) {
     if (store.installed) return true;
@@ -6612,7 +6619,7 @@ void showNewService(BuildContext context) {
           const SizedBox(height: 10),
           Align(alignment: Alignment.centerLeft,
               child: Wrap(spacing: 8, runSpacing: 8, children: [
-                for (final k in ['PHP', 'Node.js', 'Python', 'Static'])
+                for (final k in ['PHP', 'Node.js', 'Python', 'Go', 'Static'])
                   InkWell(onTap: () => setState(() => kind = k),
                     child: Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                         decoration: BoxDecoration(

@@ -34,16 +34,14 @@ void main() {
     expect(pg.options.map((v) => v.label), containsAll(['16 (Ubuntu)', '17', '15']));
   });
 
-  test('packages are grouped Runtime, Database, Tools', () {
-    expect(packageGroups, ['Runtime', 'Database', 'Tools']);
+  test('packages are grouped Runtime and Database only', () {
+    expect(packageGroups, ['Runtime', 'Database']);
     List<String> names(String g) =>
         packages.where((p) => p.group == g).map((p) => p.name).toList();
-    expect(names('Runtime'), containsAll(['PHP', 'Node.js', 'Python 3']));
+    expect(names('Runtime'), containsAll(['PHP', 'Node.js', 'Python 3', 'Go']));
     expect(names('Database'),
         containsAll(['MariaDB', 'PostgreSQL', 'SQLite', 'Redis']));
-    expect(names('Tools'), containsAll(
-        ['Git', 'Composer', 'Nginx', 'Cloudflared',
-         'OpenSSH client', 'ngrok']));
+    expect(names('Tools'), isEmpty);
     // Every package belongs to exactly one known group.
     expect(packages.every((p) => packageGroups.contains(p.group)), isTrue);
   });
@@ -63,7 +61,7 @@ void main() {
     final python = packages.firstWhere((p) => p.name == 'Python 3');
     expect(uninstallScript(python), isNot(contains('remove -y python3 ')));
     expect(uninstallScript(python), contains('system Python 3.12 stays'));
-    final cf = packages.firstWhere((p) => p.name == 'Cloudflared');
+    final cf = tunnelToolPackages.firstWhere((p) => p.name == 'Cloudflared');
     expect(uninstallScript(cf), contains('rm -f /usr/local/bin/cloudflared'));
   });
 
@@ -83,15 +81,15 @@ void main() {
         ['casestock-php']);
     expect(store.servicesUsingPackage(pkg('MariaDB')).map((s) => s.name),
         ['mariadb']);
-    expect(store.servicesUsingPackage(pkg('Cloudflared')).map((s) => s.name),
-        ['my-app']);
-    expect(store.servicesUsingPackage(pkg('Git')), isEmpty);
+    expect(store.servicesUsingPackage(
+        tunnelToolPackages.firstWhere((p) => p.name == 'Cloudflared'))
+        .map((s) => s.name), ['my-app']);
   });
 
   testWidgets('installed package shows Uninstall with confirmation',
       (tester) async {
     store.info = {'installed': true};
-    store.pkgStatus['Git'] = 'git version 2.43.0';
+    store.pkgStatus['Go'] = 'go version go1.22';
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(engine, (call) async {
       if (call.method == 'packageStatus') {
@@ -113,12 +111,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Uninstall'));
     await tester.pumpAndSettle();
-    expect(find.text('Uninstall Git?'), findsOneWidget);
-    expect(find.textContaining('No service uses Git'), findsOneWidget);
+    expect(find.text('Uninstall Go?'), findsOneWidget);
+    expect(find.textContaining('No service uses Go'), findsOneWidget);
     expect(find.textContaining('/root/data is not deleted'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(find.text('Uninstall Git?'), findsNothing);
+    expect(find.text('Uninstall Go?'), findsNothing);
   });
 
   testWidgets('Projects dashboard does not show service URLs', (tester) async {
