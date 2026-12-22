@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build PRoot + loader for arm64-v8a from pinned upstream sources and
-# copy them into the app's jniLibs as libproot.so / libproot-loader.so.
+# Build PRoot + loader from pinned upstream sources and copy them into
+# the app's jniLibs as libproot.so / libproot-loader.so.
+# ABI: RAILHOST_ABI=arm64-v8a (default, user APK) or x86_64 (UI-test APK).
 #
 # Sources (pinned, checksum-verified):
 #   - termux/proot v5.1.107.105 (GPL-2.0-or-later; Android fixes)
@@ -12,8 +13,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 API_LEVEL=26
-OUT_DIR="$ROOT/android/app/src/main/jniLibs/arm64-v8a"
-WORK="${PROOT_BUILD_DIR:-$ROOT/build/proot-build}"
+ABI="${RAILHOST_ABI:-arm64-v8a}"
+case "$ABI" in
+    arm64-v8a) TARGET="aarch64-linux-android" ;;
+    x86_64)    TARGET="x86_64-linux-android" ;;
+    *) echo "Unsupported RAILHOST_ABI: $ABI (use arm64-v8a or x86_64)" >&2; exit 1 ;;
+esac
+OUT_DIR="$ROOT/android/app/src/main/jniLibs/$ABI"
+WORK="${PROOT_BUILD_DIR:-$ROOT/build/proot-build-$ABI}"
 
 PROOT_VERSION="5.1.107.105"
 PROOT_URL="https://github.com/termux/proot/archive/v${PROOT_VERSION}.zip"
@@ -35,7 +42,7 @@ if [ -z "$NDK_HOME" ] || [ ! -d "$NDK_HOME/toolchains/llvm" ]; then
     exit 1
 fi
 TOOLCHAIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-CC="$TOOLCHAIN/aarch64-linux-android${API_LEVEL}-clang"
+CC="$TOOLCHAIN/${TARGET}${API_LEVEL}-clang"
 AR="$TOOLCHAIN/llvm-ar"
 STRIP="$TOOLCHAIN/llvm-strip"
 
