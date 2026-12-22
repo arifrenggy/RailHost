@@ -15,6 +15,11 @@ a **terminal**, a **code editor**, **metrics**, and **public access** through
 the local network, a tunnel, or a custom domain. No root access and no cloud
 account are required to get started.
 
+> **Early development.** RailHost is at version 0.1.x. Expect bugs, keep
+> exports of important volumes, and do not treat a phone as production
+> hosting yet. Services share one Ubuntu environment; this is not a
+> per-service sandbox.
+
 > **Can a phone I already own host my project?**
 > RailHost answers that with a complete server environment on the device
 > itself: import a project, deploy it, connect a database, and share the
@@ -144,13 +149,15 @@ Ubuntu environment or the data inside it.
   phone-level resource blocks, and searchable deployment, log, and activity
   history.
 - **Supervision** with a memory limit, a healthcheck path, and a restart
-  policy per service. Services left running are restored after a reboot, an
-  app crash, or an app update, while services stopped on purpose stay
-  stopped.
+  policy per service. RailHost attempts to restore services left running
+  after a reboot, an app crash, or an app update; Android battery and
+  background restrictions can still require reopening the app. Services
+  stopped on purpose stay stopped.
 - **Volumes page** showing each service's persistent data directory, its
   size, a ZIP backup action, and an empty-volume action with confirmation.
-- **English and Indonesian interface**, switchable in Settings, with
-  technical terms kept in their standard form.
+- **English and Indonesian interface** (partial translation, growing per
+  screen), switchable in Settings, with technical terms kept in their
+  standard form.
 
 ## Specifications
 
@@ -160,7 +167,7 @@ Ubuntu environment or the data inside it.
 | Linux environment | Ubuntu 24.04 ARM64, prepared on first launch |
 | Interface | Flutter, English and Indonesian |
 | Project import | Folder, ZIP archive, or individual files, up to 1 GB and 20,000 files |
-| Runtimes | PHP, Node.js, Python, static sites |
+| Runtimes | PHP, Node.js, Python, Go, static sites |
 | Databases | MariaDB, PostgreSQL, SQLite, Redis |
 | Public ports | One stable port per service, 10000–59999 |
 | Local access | LAN address on the same Wi-Fi network |
@@ -224,9 +231,11 @@ Notes on the design:
 
 ## Getting Started
 
-Requirements: an Android phone with an ARM64 processor, enough free storage
-for Ubuntu and your projects, and an internet connection for the first setup
-and for package downloads.
+Requirements: an Android 8.0 or newer phone with an ARM64 processor, at
+least about 1 GB of free storage for Ubuntu, base packages, and your
+projects, and an internet connection for the first setup and for package
+downloads. Ubuntu itself is about 30 MB; base packages and runtimes add
+more, depending on what you install.
 
 1. Download the APK from the
    [latest GitHub Release](https://github.com/arifrenggy/RailHost/releases/latest):
@@ -286,8 +295,8 @@ tunnel providers:
 | localhost.run | Not required | Temporary `*.app.lhr.life` address |
 | ngrok | Personal token | Address from the ngrok account |
 
-Tunnel clients are installed from the Packages page, or automatically the
-first time a tunnel starts. Starting a tunnel shows its progress and log, and
+Tunnel clients are installed from the service Networking settings, or
+automatically the first time a tunnel starts. Starting a tunnel shows its progress and log, and
 the resulting public address appears in the service URLs.
 
 A fixed address on your own domain uses a named Cloudflare Tunnel:
@@ -312,23 +321,38 @@ HTTPS address answers.
 ```
 
 Replacing or redeploying code does not touch the volume. The Volumes page
-reports the size of each volume and can export it as a ZIP backup. Deleting
+reports the size of each volume and can export it as a ZIP with a checksum
+manifest, or restore such a ZIP with checksum verification. Deleting
 a service removes its code folder, volume, deployments, and references from
 other services.
 
 ## Building from Source
 
-RailHost builds with Flutter and the Android SDK. Release builds are produced
-by GitHub Actions on every code change, including the test suite and APK
-signature verification.
+Prerequisites (Linux x86_64 host): Flutter 3.27.4, JDK 17, Android SDK
+platform 35, build-tools 35.0.0, NDK 27.2.12479018, plus `curl`, `unzip`,
+`tar`, and `make` for the PRoot build.
 
 ```bash
 git clone https://github.com/arifrenggy/RailHost.git
 cd RailHost
+export ANDROID_NDK_HOME=<sdk>/ndk/27.2.12479018
+./scripts/build-proot-android.sh
 flutter pub get
+flutter analyze
 flutter test
-flutter build apk --release --split-per-abi
+flutter build apk --release --split-per-abi --target-platform android-arm64
 ```
+
+The PRoot step is required: without it the APK has no `libproot.so` and
+Ubuntu cannot run. A self-built APK is debug-signed unless you place your
+own `android/app/railhost.jks` and set `RAILHOST_KEYSTORE_PASSWORD`,
+`RAILHOST_KEY_ALIAS`, and `RAILHOST_KEY_PASSWORD`; a differently signed APK
+cannot install over the official one.
+
+Official releases are built by GitHub Actions from a version tag, with the
+test suite, signing-certificate verification, and a `SHA256SUMS.txt`
+checksum file. The official signing certificate SHA-256 fingerprint is
+`e86384ccb67d4379e46e4de6ba08026f81d3f93fafedb713a05c5bddbbc254fd`.
 
 ## Project Structure
 

@@ -324,17 +324,32 @@ referensi dari service lain.
 
 ## Build dari Source
 
-RailHost di-build dengan Flutter dan Android SDK. Build rilis dihasilkan oleh
-GitHub Actions pada setiap perubahan kode, termasuk suite pengujian dan
-verifikasi tanda tangan APK.
+Prasyarat (host Linux x86_64): Flutter 3.27.4, JDK 17, Android SDK
+platform 35, build-tools 35.0.0, NDK 27.2.12479018, plus `curl`, `unzip`,
+`tar`, dan `make` untuk build PRoot.
 
 ```bash
 git clone https://github.com/arifrenggy/RailHost.git
 cd RailHost
+export ANDROID_NDK_HOME=<sdk>/ndk/27.2.12479018
+./scripts/build-proot-android.sh
 flutter pub get
+flutter analyze
 flutter test
-flutter build apk --release --split-per-abi
+flutter build apk --release --split-per-abi --target-platform android-arm64
 ```
+
+Langkah PRoot wajib: tanpa itu APK tidak punya `libproot.so` dan Ubuntu
+tidak bisa berjalan. APK hasil build sendiri memakai tanda tangan debug
+kecuali kamu menaruh `android/app/railhost.jks` sendiri dan mengatur
+`RAILHOST_KEYSTORE_PASSWORD`, `RAILHOST_KEY_ALIAS`, dan
+`RAILHOST_KEY_PASSWORD`; APK dengan tanda tangan berbeda tidak bisa
+dipasang menimpa APK resmi.
+
+Rilis resmi di-build GitHub Actions dari tag versi, dengan suite pengujian,
+verifikasi sertifikat penandatangan, dan berkas checksum `SHA256SUMS.txt`.
+Fingerprint SHA-256 sertifikat penandatangan resmi adalah
+`e86384ccb67d4379e46e4de6ba08026f81d3f93fafedb713a05c5bddbbc254fd`.
 
 ## Struktur Proyek
 
