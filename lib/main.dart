@@ -1293,6 +1293,7 @@ wait \$PID
     final warning = await portWarning(svc, newPort);
     if (warning != null) return warning;
     if (newPort == publicPort(svc)) return null;
+    await stopExposure(svc);
     if (svc.isDatabase) {
       svc.port = newPort;
       normalizeDatabase(svc, refreshVars: true);
@@ -1672,6 +1673,24 @@ wait \$PID
       await engine.invokeMethod('stop', {
         'id': 'custom-${svc.id}', 'name': 'custom-${svc.name}', 'port': 0});
     } catch (_) {}
+  }
+  // One place that closes every public exposure of a service:
+  // quick tunnel (all providers) and custom-domain tunnel. Stop,
+  // delete, rename and port change all call this, so a public URL
+  // can never outlive the service or expose whoever reuses its port.
+  Future<void> stopExposure(Svc svc) async {
+    tunnelCancel.add(svc.id);
+    customCancel.add(svc.id);
+    await _stopTunnelProcess(svc);
+    await _stopCustomProcess(svc);
+    svc.tunnelUrl = '';
+    svc.customTunnelRunning = false;
+    tunnelStatus.remove(svc.id);
+    tunnelError.remove(svc.id);
+    tunnelLog.remove(svc.id);
+    customStatus.remove(svc.id);
+    customError.remove(svc.id);
+    customLog.remove(svc.id);
   }
   Future<void> startCustomDomain(Svc svc) async {
     if (!customBusy.add(svc.id)) return;
@@ -2202,7 +2221,7 @@ wait \$PID
     final name = svc.name;
     tunnelBusy.remove(svc.id);
     customBusy.remove(svc.id);
-    await _stopCustomProcess(svc);
+    await stopExposure(svc);
     try {
       await engine.invokeMethod('deleteService', {
         'id': svc.id, 'name': svc.name, 'port': svc.port,
@@ -2248,8 +2267,7 @@ wait \$PID
       return 'Name $newName is already used by another service.';
     }
     final oldName = svc.name;
-    await _stopCustomProcess(svc);
-    svc.customTunnelRunning = false;
+    await stopExposure(svc);
     try {
       final r = Map<dynamic, dynamic>.from(
           await engine.invokeMethod('renameService', {
@@ -2319,6 +2337,7 @@ wait \$PID
     healthFailures.remove(svc.id);
     memoryStrikes.remove(svc.id);
     healthySince.remove(svc.id);
+    await stopExposure(svc);
     await engine.invokeMethod('stop', {'id': svc.id, 'name': svc.name, 'port': svc.port, 'cancelDeploy': true});
     running[svc.id] = false;
     for (final d in deployments.where((d) => d.svcId == svc.id && d.status == 'Active')) { d.status = 'Removed'; }

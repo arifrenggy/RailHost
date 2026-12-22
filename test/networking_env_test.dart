@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -733,5 +734,19 @@ void main() {
         of: find.text('Cloudflare Tunnel token (rahasia)'),
         matching: find.byType(TextField)));
     expect(tokenField.obscureText, isTrue);
+  });
+
+  test('stop, delete, rename and port change close every tunnel', () {
+    final dart = File('lib/main.dart').readAsStringSync();
+    expect(dart, contains('Future<void> stopExposure(Svc svc)'));
+    // Four call sites plus the definition.
+    expect('stopExposure(svc)'.allMatches(dart).length,
+        greaterThanOrEqualTo(5));
+    final kotlin = File(
+            'android/app/src/main/kotlin/com/railhost/arifrenggy/MainActivity.kt')
+        .readAsStringSync();
+    expect(kotlin, contains('stopExposureProcesses'));
+    expect(kotlin, contains('tunnel-$id-cloudflare'));
+    expect(kotlin, contains('custom-$id'));
   });
 }

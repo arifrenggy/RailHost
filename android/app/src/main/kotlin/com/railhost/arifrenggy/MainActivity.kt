@@ -1623,14 +1623,26 @@ object Engine {
                     .joinToString("\n") + "\n")
         }
     }
+    // Quick tunnels run under per-provider ids and the custom-domain
+    // tunnel under its own id; stopping only the legacy "tunnel-<id>"
+    // left public URLs alive after delete/rename.
+    private fun stopExposureProcesses(c: Context, id: String, safe: String) {
+        for (tid in listOf("tunnel-$id", "tunnel-$id-cloudflare",
+                "tunnel-$id-localhost.run", "tunnel-$id-ngrok")) {
+            stopService(c, tid, "tunnel-$safe", 0)
+            logs.remove(tid)
+        }
+        stopService(c, "custom-$id", "custom-$safe", 0)
+        logs.remove("custom-$id")
+    }
     fun deleteServiceFully(c: Context, id: String, name: String,
                            port: Int): Map<String, Any?> {
         val safe = sanitizeName(name)
-        // Tunnel first, then the service and every orphan copy of it.
-        stopService(c, "tunnel-$id", "tunnel-$safe", 0)
+        // Tunnels first, then the service and every orphan copy of it.
+        stopExposureProcesses(c, id, safe)
         val portFree = stopService(c, id, safe, port)
         stopProxy(id); proxyIn.remove(id); proxyOut.remove(id)
-        logs.remove(id); logs.remove("tunnel-$id"); startedAt.remove(id)
+        logs.remove(id); startedAt.remove(id)
         val appDeleted = deleteTree(File(rootfs(c), "root/apps/$safe"))
         val dataDeleted = deleteTree(File(rootfs(c), "root/data/$safe"))
         removeStaleLocalDomains(c)
@@ -1657,10 +1669,10 @@ object Engine {
                     "error" to "Folder ${to.name} already exists in Ubuntu; rename refused.")
             }
         }
-        stopService(c, "tunnel-$id", "tunnel-$oldSafe", 0)
+        stopExposureProcesses(c, id, oldSafe)
         stopService(c, id, oldSafe, port)
         stopProxy(id)
-        logs.remove("tunnel-$id"); startedAt.remove(id)
+        startedAt.remove(id)
         for ((from, to) in pairs) {
             if (!from.exists()) continue
             to.parentFile?.mkdirs()
