@@ -746,8 +746,8 @@ void main() {
             'android/app/src/main/kotlin/com/railhost/arifrenggy/MainActivity.kt')
         .readAsStringSync();
     expect(kotlin, contains('stopExposureProcesses'));
-    expect(kotlin, contains('tunnel-$id-cloudflare'));
-    expect(kotlin, contains('custom-$id'));
+    expect(kotlin, contains('tunnel-\$id-cloudflare'));
+    expect(kotlin, contains('custom-\$id'));
   });
 
   test('tunnel status is validated on load, dead tunnels cleared', () {
