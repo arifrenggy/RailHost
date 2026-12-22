@@ -4007,7 +4007,15 @@ class _VolumesPageState extends State<VolumesPage> {
   Map<String, dynamic> volOf(Svc svc) =>
       Map<String, dynamic>.from(info[svc.name] ?? {});
   Future<void> backup(Svc svc) async {
+    // A running database can produce an inconsistent copy; stop it
+    // for the export and redeploy afterwards.
+    final wasRunning = store.running[svc.id] == true;
     try {
+      if (wasRunning) {
+        setState(() => status =
+            'Stopping ${svc.name} for a consistent volume export…');
+        await store.stop(svc);
+      }
       final r = await engine.invokeMethod('downloadFile', {
         'service': svc.name, 'path': '', 'root': 'data',
         'fileName': '${svc.name}-volume.zip',
@@ -4015,9 +4023,40 @@ class _VolumesPageState extends State<VolumesPage> {
       setState(() => status = r == null
           ? 'Backup cancelled'
           : 'Volume backup downloaded: ${svc.name}-volume.zip');
-      if (r != null) store.log('Backed up volume of ${svc.name}');
+      if (r != null) store.log('Exported volume of ${svc.name}');
     } catch (e) {
-      setState(() => status = 'Backup failed: $e');
+      setState(() => status = 'Export failed: $e');
+    } finally {
+      if (wasRunning) await store.deploy(svc, 'After volume export');
+    }
+  }
+  Future<void> restore(Svc svc) async {
+    final ok = await showDialog<bool>(context: context, builder: (ctx) =>
+        AlertDialog(backgroundColor: panel,
+          title: Text('Restore volume of ${svc.name}?'),
+          content: Text('Pick a volume ZIP exported from RailHost. '
+              '${svc.name} stops, files in /root/data/${svc.name} are '
+              'overwritten, checksums are verified, then it redeploys.'),
+          actions: [
+            GhostButton('Cancel', onTap: () => Navigator.pop(ctx, false)),
+            SignalButton('Pick ZIP and restore',
+                onTap: () => Navigator.pop(ctx, true)),
+          ]));
+    if (ok != true) return;
+    final wasRunning = store.running[svc.id] == true;
+    try {
+      if (wasRunning) await store.stop(svc);
+      final r = await engine.invokeMethod('importZip',
+          {'service': svc.name, 'root': 'data'});
+      setState(() => status = r == null
+          ? 'Restore cancelled'
+          : 'Volume of ${svc.name} restored and checksum-verified.');
+      if (r != null) store.log('Restored volume of ${svc.name}');
+    } catch (e) {
+      setState(() => status = 'Restore failed: $e');
+    } finally {
+      if (wasRunning) await store.deploy(svc, 'After volume restore');
+      await refresh();
     }
   }
   Future<void> clear(Svc svc) async {
@@ -4027,7 +4066,7 @@ class _VolumesPageState extends State<VolumesPage> {
           content: Text('This stops ${svc.name} and deletes everything in '
               '/root/data/${svc.name} (database files, uploads, app data). '
               'Project code in /root/apps/${svc.name} stays. '
-              'This cannot be undone; download a backup first.'),
+              'This cannot be undone; export the volume ZIP first.'),
           actions: [
             GhostButton('Cancel', onTap: () => Navigator.pop(ctx, false)),
             SignalButton('Empty volume',
@@ -4162,7 +4201,8 @@ class _VolumesPageState extends State<VolumesPage> {
                         content: Text('Mount path copied')));
                   }
                 }),
-                GhostButton('Backup ZIP', onTap: () => backup(svc)),
+                GhostButton('Export volume ZIP', onTap: () => backup(svc)),
+                GhostButton('Restore ZIP', onTap: () => restore(svc)),
                 GhostButton('Empty volume', color: red,
                     onTap: () => clear(svc)),
               ]),

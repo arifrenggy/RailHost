@@ -1910,7 +1910,9 @@ object Engine {
         prepareRootfs(c)
         val existing = args["service"] as? String
         if (!existing.isNullOrBlank()) {
-            val dir = appDir(c, existing); dir.mkdirs(); return dir to sanitizeName(existing)
+            val dir = if (args["root"] == "data") volumeDir(c, existing)
+                else appDir(c, existing)
+            dir.mkdirs(); return dir to sanitizeName(existing)
         }
         val preferred = (args["name"] as? String)?.takeIf { it.isNotBlank() } ?: suggested
         var name = sanitizeName(preferred.substringBeforeLast('.'))
@@ -2019,6 +2021,7 @@ object Engine {
             val totalBytes = uriSize(c, uri)
             reportImport("Extracting ZIP", 0, 0, 0, totalBytes, suggested)
             val stats = longArrayOf(0, 0)
+            var manifest: Map<String, String> = emptyMap()
             c.contentResolver.openInputStream(uri)?.use { raw ->
                 val counting = object : java.io.FilterInputStream(BufferedInputStream(raw)) {
                     var read = 0L
@@ -2032,7 +2035,12 @@ object Engine {
                     while (entry != null) {
                         checkImportCancelled()
                         val clean = entry.name.replace('\\', '/').trimStart('/')
-                        if (clean.isNotBlank() && !clean.split('/').any { it in listOf(".git", "node_modules", "__pycache__") }) {
+                        if (clean == ".railhost-volume-manifest.json") {
+                            val text = zip.readBytes().toString(Charsets.UTF_8)
+                            manifest = Regex("\"path\"\\s*:\\s*\"([^\"]+)\"[^}]*\"sha256\"\\s*:\\s*\"([0-9a-f]+)\"")
+                                .findAll(text)
+                                .associate { it.groupValues[1] to it.groupValues[2] }
+                        } else if (clean.isNotBlank() && !clean.split('/').any { it in listOf(".git", "node_modules", "__pycache__") }) {
                             val target = safeChild(dest, clean)
                             if (entry.isDirectory) target.mkdirs() else {
                                 target.parentFile?.mkdirs()
@@ -2051,8 +2059,27 @@ object Engine {
                     }
                 }
             } ?: error("Could not read the selected ZIP")
+            if (manifest.isNotEmpty()) {
+                for ((rel, expected) in manifest) {
+                    val f = safeChild(dest, rel)
+                    check(f.exists()) { "Backup is missing $rel" }
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    f.inputStream().use { input ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            digest.update(buf, 0, n)
+                        }
+                    }
+                    val actual = digest.digest()
+                        .joinToString("") { "%02x".format(it) }
+                    check(actual == expected) {
+                        "Backup checksum mismatch for $rel; restore aborted" }
+                }
+            }
             reportImport("Detecting runtime", stats[0], stats[0], totalBytes, totalBytes)
-            unwrapSingleFolder(dest)
+            if (args["root"] != "data") unwrapSingleFolder(dest)
             importResult(dest, name, stats)
         }
     }
@@ -2304,10 +2331,13 @@ object Engine {
     fun clearVolume(c: Context, service: String): Map<String, Any?> {
         val dir = volumeDir(c, service)
         var removed = 0
+        var failed = 0
         dir.listFiles()?.forEach { child ->
-            if (deleteTree(child)) removed++
+            if (deleteTree(child)) removed++ else failed++
         }
         dir.mkdirs()
+        check(failed == 0) {
+            "Volume partly emptied: $failed item(s) could not be deleted" }
         return mapOf("ok" to true, "removed" to removed,
             "path" to "/root/data/${sanitizeName(service)}")
     }
@@ -2329,9 +2359,38 @@ object Engine {
         c.contentResolver.openOutputStream(uri)?.use { out ->
             if (src.isDirectory) {
                 ZipOutputStream(out).use { zip ->
-                    src.walkTopDown().filter { it.isFile }.forEach { f ->
-                        zip.putNextEntry(ZipEntry(f.relativeTo(src).path))
-                        f.inputStream().use { it.copyTo(zip) }; zip.closeEntry()
+                    val entries = mutableListOf<String>()
+                    src.walkTopDown()
+                        .filter { it.isFile &&
+                            !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+                        .forEach { f ->
+                            val rel = f.relativeTo(src).path
+                            val digest = MessageDigest.getInstance("SHA-256")
+                            zip.putNextEntry(ZipEntry(rel))
+                            f.inputStream().use { input ->
+                                val buf = ByteArray(65536)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    digest.update(buf, 0, n)
+                                    zip.write(buf, 0, n)
+                                }
+                            }
+                            zip.closeEntry()
+                            val sha = digest.digest()
+                                .joinToString("") { "%02x".format(it) }
+                            entries += "{\"path\":\"$rel\"," +
+                                "\"size\":${f.length()}," +
+                                "\"sha256\":\"$sha\"}"
+                        }
+                    if (args["root"] == "data") {
+                        zip.putNextEntry(
+                            ZipEntry(".railhost-volume-manifest.json"))
+                        val manifest = "{\"service\":\"${sanitizeName(service)}\"," +
+                            "\"createdAt\":${System.currentTimeMillis()}," +
+                            "\"files\":[${entries.joinToString(",")}]}"
+                        zip.write(manifest.toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
                     }
                 }
             } else src.inputStream().use { it.copyTo(out) }
