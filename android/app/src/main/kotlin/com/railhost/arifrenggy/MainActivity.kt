@@ -711,7 +711,9 @@ object Engine {
         if (!installed(c)) return false
         val root = rootfs(c)
         return listOf("usr/bin/fish", "usr/bin/curl", "usr/bin/nano",
-            "usr/bin/git", "usr/bin/wget", "usr/bin/unzip")
+            "usr/bin/git", "usr/bin/wget", "usr/bin/unzip",
+            "usr/bin/zip", "usr/bin/ps", "usr/sbin/ip",
+            "usr/bin/gpg")
             .all { File(root, it).exists() }
     }
     fun ensureBasePackages(c: Context, id: String): Boolean {
@@ -1325,11 +1327,15 @@ object Engine {
                   for f in package.json package-lock.json yarn.lock pnpm-lock.yaml vite.config.js vite.config.ts webpack.config.js next.config.js next.config.mjs tsconfig.json; do
                     if [ -f "${d}f" ] && [ "${d}f" -nt .railhost-build-ok ]; then needs_build=1; fi
                   done
-                  for dir in src app pages components public resources; do
+                  for dir in src app pages components public resources lib styles; do
                     if [ -d "${d}dir" ] && [ -n "${d}(find "${d}dir" -type f -newer .railhost-build-ok -print -quit 2>/dev/null)" ]; then
                       needs_build=1
                     fi
                   done
+                fi
+                if [ "${d}needs_install" = 1 ]; then needs_build=1; fi
+                if [ "${d}needs_build" = 0 ] && [ -n "${d}(find . -maxdepth 1 -type f -newer .railhost-build-ok ! -name '.railhost-*' -print -quit 2>/dev/null)" ]; then
+                  needs_build=1
                 fi
                 if [ "${d}needs_build" = 1 ]; then
                   echo "Source or config changed since last build. Running ${d}pm run build..."

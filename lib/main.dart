@@ -405,6 +405,10 @@ class Store extends ChangeNotifier {
   List<Deployment> deployments = [];
   Map<String, String> get sharedVars => activeProject.sharedVars;
   set sharedVars(Map<String, String> v) => activeProject.sharedVars = v;
+  String environmentFor(Svc svc) =>
+      projects.where((p) => p.id == svc.projectId).firstOrNull
+          ?.environment ??
+      'production';
   Map<String, String> sharedVarsFor(Svc svc) =>
       projects.where((p) => p.id == svc.projectId).firstOrNull
           ?.sharedVars ??
@@ -1315,9 +1319,12 @@ wait \$PID
         .replaceAll(RegExp(r'[^a-z0-9-]+'), '-')
         .replaceAll(RegExp(r'^-+|-+$'), '');
     if (base.isEmpty) base = 'service';
+    String slug(String n) => n.trim().toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9-]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
     final taken = services
         .where((x) => x.id != excludeId)
-        .map((x) => x.name.toLowerCase())
+        .map((x) => slug(x.name))
         .toSet();
     if (!taken.contains(base)) return base;
     for (var i = 2; ; i++) {
@@ -2166,7 +2173,7 @@ wait \$PID
       'HOST': '0.0.0.0',
       'NODE_ENV': 'production',
       'RAILHOST_SERVICE_NAME': svc.name,
-      'RAILHOST_ENVIRONMENT': environment,
+      'RAILHOST_ENVIRONMENT': environmentFor(svc),
       'RAILHOST_VOLUME_PATH': '/root/data/${svc.name}',
       ...userVars..removeWhere((k, v) => v.isEmpty),
       // PORT always follows the service port, even if a variable
@@ -2192,6 +2199,7 @@ wait \$PID
             _ => ('', ''),
           };
     var ok = false;
+    var failureReason = '';
     try {
       if (runtime.$1.isNotEmpty) {
         dep.status = 'Building'; notifyListeners();
@@ -2307,8 +2315,11 @@ wait \$PID
       }
     } catch (e) {
       ok = false;
-      // The reason belongs in the deployment log, not swallowed.
-      dep.logs = [...dep.logs, maskSecrets('Deploy failed: $e')];
+      failureReason = maskSecrets('Deploy failed: $e');
+    }
+    if (!ok && failureReason.isEmpty && !await cancelled()) {
+      failureReason = 'Deploy failed: process did not stay alive and '
+          'answer on port ${svc.port}. See log lines above.';
     }
     // appliedVars was snapshotted when the attempt started (and when
     // the env was finalized), success or failure. Do not re-snapshot
@@ -2322,6 +2333,10 @@ wait \$PID
       } catch (_) {}
     }
     await snapshotDeploymentLogs(dep, svc);
+    if (failureReason.isNotEmpty &&
+        !dep.logs.contains(failureReason)) {
+      dep.logs = [...dep.logs, failureReason];
+    }
     dep.status = wasCancelled ? 'Removed' : ok ? 'Active' : 'Failed';
     running[svc.id] = ok;
     svc.lastDeployAt = DateTime.now().millisecondsSinceEpoch;
@@ -4259,7 +4274,7 @@ class UsagePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final total = (store.info['memTotal'] ?? 0) as num;
     final avail = (store.info['memAvail'] ?? 0) as num;
-    final online = store.services.where((s) => store.running[s.id] == true).length;
+    final online = store.projectServices.where((s) => store.running[s.id] == true).length;
     return ListView(padding: const EdgeInsets.symmetric(vertical: 16), children: [
       Text(store.tr('Usage','Pemakaian'), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
       const Text('This phone only. No billing, no credits, nothing leaves the device.',
@@ -4270,16 +4285,16 @@ class UsagePage extends StatelessWidget {
         const SizedBox(height: 8),
         usageRow('Memory', '${fmtBytes(total - avail)} / ${fmtBytes(total)}',
             total > 0 ? (total - avail) / total : 0),
-        usageRow('Services online', '$online / ${store.services.length}',
-            store.services.isEmpty ? 0 : online / store.services.length),
-        usageRow('Deployments', '${store.deployments.length}',
+        usageRow('Services online', '$online / ${store.projectServices.length}',
+            store.projectServices.isEmpty ? 0 : online / store.projectServices.length),
+        usageRow('Deployments', '${store.deployments.where((d) => store.projectServices.any((s) => s.id == d.svcId)).length}',
             (store.deployments.length / 100).clamp(0, 1).toDouble()),
       ])),
       RailCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Top services', style: TextStyle(fontWeight: FontWeight.w600)),
-        if (store.services.isEmpty)
+        if (store.projectServices.isEmpty)
           const Text('No services yet.', style: TextStyle(color: muted, fontSize: 13)),
-        for (final s in [...store.services]..sort((a, b) =>
+        for (final s in [...store.projectServices]..sort((a, b) =>
             (store.proxyBytes(b)[0] + store.proxyBytes(b)[1])
                 .compareTo(store.proxyBytes(a)[0] + store.proxyBytes(a)[1])))
           Padding(padding: const EdgeInsets.symmetric(vertical: 4),
@@ -4344,7 +4359,7 @@ class _ObservabilityPageState extends State<ObservabilityPage> {
     if (mounted) setState(() {});
   }
   Future<void> _loadLogs() async {
-    for (final svc in store.services) {
+    for (final svc in store.projectServices) {
       try {
         svcLogs[svc.name] = List<String>.from(
             await engine.invokeMethod('logs', {'id': svc.id}) ?? []);
@@ -4385,9 +4400,10 @@ class _ObservabilityPageState extends State<ObservabilityPage> {
     final diskAvail = (store.info['diskAvail'] ?? 0) as num;
     final battery = (store.info['battery'] ?? -1) as num;
     final net = List<num>.from(store.info['net'] ?? [0, 0]);
-    final online = store.services.where((s) => store.running[s.id] == true).length;
+    final online = store.projectServices.where((s) => store.running[s.id] == true).length;
     final cutoff = DateTime.now().millisecondsSinceEpoch - _rangeMs;
-    final deps = store.deployments.where((d) => d.at >= cutoff).toList();
+    final deps = store.deployments.where((d) => d.at >= cutoff &&
+        store.projectServices.any((s) => s.id == d.svcId)).toList();
     final failed = deps.where((d) => d.status == 'Failed').length;
     String svcName(String id) =>
         (store.services.where((s) => s.id == id).map((s) => s.name).toList()..add(id)).first;
@@ -4516,9 +4532,9 @@ class _ObservabilityPageState extends State<ObservabilityPage> {
             'Direct access to the service port bypasses the proxy and is not counted.',
             style: TextStyle(color: muted, fontSize: 12)),
         const SizedBox(height: 8),
-        if (store.services.isEmpty)
+        if (store.projectServices.isEmpty)
           const Text('No services yet.', style: TextStyle(color: muted, fontSize: 13)),
-        for (final svc in store.services)
+        for (final svc in store.projectServices)
           Padding(padding: const EdgeInsets.symmetric(vertical: 3),
               child: Row(children: [
                 Expanded(child: Text(svc.name, style: const TextStyle(fontSize: 13))),
@@ -4530,8 +4546,8 @@ class _ObservabilityPageState extends State<ObservabilityPage> {
         RailCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Project usage', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
-          usageRow('Services online', '$online / ${store.services.length}',
-              store.services.isEmpty ? 0 : online / store.services.length),
+          usageRow('Services online', '$online / ${store.projectServices.length}',
+              store.projectServices.isEmpty ? 0 : online / store.projectServices.length),
           usageRow('Deployments in range', '${deps.length}',
               store.deployments.isEmpty ? 0 : deps.length / store.deployments.length),
           usageRow('Failed in range', '$failed', deps.isEmpty ? 0 : failed / deps.length),
@@ -4651,7 +4667,7 @@ class _SettingsPageState extends State<SettingsPage> {
               }),
           ])),
           settingsSection('About', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('RailHost 0.1.2 · GPLv3 · Flutter', style: TextStyle(fontWeight: FontWeight.w600)),
+            const Text('RailHost 0.1.3 · GPLv3 · Flutter', style: TextStyle(fontWeight: FontWeight.w600)),
             const Text('A Linux server on your Android phone. Ubuntu, projects, databases, and a terminal, without root.',
                 style: TextStyle(color: muted, fontSize: 13)),
             Text('Local address: ${store.lanIp}',
