@@ -1185,12 +1185,12 @@ PID=\$!
 trap 'kill \$PID 2>/dev/null' TERM INT
 for i in \$(seq 1 90); do
   \$ADMIN --socket=/run/mysqld/$name.sock -uroot ping >/dev/null 2>&1 && break
-  MYSQL_PWD="$MYSQLPASSWORD" \$ADMIN --socket=/run/mysqld/$name.sock -uroot ping >/dev/null 2>&1 && break
+  MYSQL_PWD="\$MYSQLPASSWORD" \$ADMIN --socket=/run/mysqld/$name.sock -uroot ping >/dev/null 2>&1 && break
   kill -0 \$PID 2>/dev/null || { echo "MariaDB exited during startup"; exit 1; }
   sleep 1
 done
-SQL="CREATE DATABASE IF NOT EXISTS \\\`${t.dbName}\\\`; CREATE USER IF NOT EXISTS '${t.dbUser}'@'localhost' IDENTIFIED BY '$MYSQLPASSWORD'; ALTER USER '${t.dbUser}'@'localhost' IDENTIFIED BY '$MYSQLPASSWORD'; CREATE USER IF NOT EXISTS '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '$MYSQLPASSWORD'; ALTER USER '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '$MYSQLPASSWORD'; ALTER USER 'root'@'localhost' IDENTIFIED BY '$MYSQLPASSWORD'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'localhost'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'127.0.0.1'; FLUSH PRIVILEGES;"
-\$CLIENT --socket=/run/mysqld/$name.sock -uroot -e "\$SQL" 2>/dev/null || MYSQL_PWD="$MYSQLPASSWORD" \$CLIENT --socket=/run/mysqld/$name.sock -uroot -e "\$SQL" || { echo "MariaDB setup failed"; kill \$PID 2>/dev/null; exit 1; }
+SQL="CREATE DATABASE IF NOT EXISTS \\\`${t.dbName}\\\`; CREATE USER IF NOT EXISTS '${t.dbUser}'@'localhost' IDENTIFIED BY '\$MYSQLPASSWORD'; ALTER USER '${t.dbUser}'@'localhost' IDENTIFIED BY '\$MYSQLPASSWORD'; CREATE USER IF NOT EXISTS '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '\$MYSQLPASSWORD'; ALTER USER '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '\$MYSQLPASSWORD'; ALTER USER 'root'@'localhost' IDENTIFIED BY '\$MYSQLPASSWORD'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'localhost'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'127.0.0.1'; FLUSH PRIVILEGES;"
+\$CLIENT --socket=/run/mysqld/$name.sock -uroot -e "\$SQL" 2>/dev/null || MYSQL_PWD="\$MYSQLPASSWORD" \$CLIENT --socket=/run/mysqld/$name.sock -uroot -e "\$SQL" || { echo "MariaDB setup failed"; kill \$PID 2>/dev/null; exit 1; }
 echo "MariaDB ready: database ${t.dbName}, user ${t.dbUser}, port \$PORT"
 wait \$PID
 """,
@@ -1205,7 +1205,7 @@ chmod 700 /root/data/$name/postgres 2>/dev/null || true
 run_pg() { if [ "\$(id -u)" = 0 ] && command -v setpriv >/dev/null 2>&1; then setpriv --reuid=1000 --regid=1000 --clear-groups "\$@"; else "\$@"; fi; }
 if [ ! -s /root/data/$name/postgres/PG_VERSION ]; then
   echo "Initializing PostgreSQL data directory for $name..."
-  printf '%s' "$PGPASSWORD" > /tmp/pgpass-$name; chmod 600 /tmp/pgpass-$name
+  printf '%s' "\$PGPASSWORD" > /tmp/pgpass-$name; chmod 600 /tmp/pgpass-$name
   run_pg initdb -D /root/data/$name/postgres -U ${t.dbUser} --pwfile=/tmp/pgpass-$name --auth-host=scram-sha-256 --auth-local=trust
   rm -f /tmp/pgpass-$name
 fi
@@ -1220,7 +1220,7 @@ for i in \$(seq 1 90); do
 done
 # PGPASSWORD arrives in the process environment
 psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p \$PORT -U ${t.dbUser} -d postgres -tc "SELECT 1 FROM pg_database WHERE datname='${t.dbName}'" | grep -q 1 || psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p \$PORT -U ${t.dbUser} -d postgres -c 'CREATE DATABASE "${t.dbName}"'
-psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p \$PORT -U ${t.dbUser} -d postgres -c "ALTER USER ${t.dbUser} PASSWORD '$PGPASSWORD'" || { echo "PostgreSQL setup failed"; kill \$PID 2>/dev/null; exit 1; }
+psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p \$PORT -U ${t.dbUser} -d postgres -c "ALTER USER ${t.dbUser} PASSWORD '\$PGPASSWORD'" || { echo "PostgreSQL setup failed"; kill \$PID 2>/dev/null; exit 1; }
 echo "PostgreSQL ready: database ${t.dbName}, user ${t.dbUser}, port \$PORT"
 wait \$PID
 """,
