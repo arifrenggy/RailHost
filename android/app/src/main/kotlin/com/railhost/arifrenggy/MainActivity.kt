@@ -1596,7 +1596,14 @@ object Engine {
             if (!stopService(c, id, name, port)) return false
             return runCatching {
                 val p = shell(c, command, env)
-                processes[id] = p; startedAt[id] = System.currentTimeMillis(); ensureProxy(id, port, proxyPort)
+                processes[id] = p; startedAt[id] = System.currentTimeMillis()
+                if (proxyPort > 0 && ensureProxy(id, port, proxyPort) == 0) {
+                    appendLog(id, "Public proxy port $proxyPort could not be bound; " +
+                        "the service URL would not answer, so this deploy fails.")
+                    processes.remove(id); killTree(pidOf(p))
+                    runCatching { p.destroyForcibly() }
+                    return@runCatching false
+                }
                 exitCodes.remove(id)
                 Thread { runCatching { streamLogs(id, p.inputStream) } }.start()
                 Thread {

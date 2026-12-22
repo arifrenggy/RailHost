@@ -72,4 +72,14 @@ void main() {
     expect(dart, contains("sectionTitle('Database')"));
     expect(dart, contains("sectionTitle('Templates')"));
   });
+
+  test('unique service names after sanitization, seeds exist', () {
+    store.services.add(Svc('x1', 'my-app', 'Node.js', 3000, 'node server.js'));
+    expect(store.uniqueServiceName('My App!'), 'my-app-2');
+    expect(store.uniqueServiceName('  '), 'service');
+    final dart = File('lib/main.dart').readAsStringSync();
+    expect(dart, contains("test -f server.js"));
+    expect(dart, contains("test -f app.py"));
+    expect(dart, contains('Deploy failed:'));
+  });
 }

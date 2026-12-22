@@ -1245,6 +1245,23 @@ wait \$PID
     save();
     return svc;
   }
+  // Service names become folder names; two services whose names
+  // sanitize to the same slug would share a folder and kill each
+  // other's processes. Always allocate a unique slug.
+  String uniqueServiceName(String raw, {String? excludeId}) {
+    var base = raw.trim().toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9-]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    if (base.isEmpty) base = 'service';
+    final taken = services
+        .where((x) => x.id != excludeId)
+        .map((x) => x.name.toLowerCase())
+        .toSet();
+    if (!taken.contains(base)) return base;
+    for (var i = 2; ; i++) {
+      if (!taken.contains('$base-$i')) return '$base-$i';
+    }
+  }
   Map<String, String> resolveVars(Svc svc) {
     final all = {...sharedVars, ...svc.vars};
     final ref = RegExp(r'\$\{\{([\w-]+)\.(\w+)}}');
@@ -1263,10 +1280,6 @@ wait \$PID
         'NAME' || 'DATABASE' || 'PGDATABASE' || 'MYSQLDATABASE' ||
         'POSTGRES_DB' => t.dbName,
         'SQLITE_PATH' => '/root/data/${t.name}/${t.dbName}.db',
-        'Node.js' =>
-          "test -f server.js || printf '%s' \"require('http').createServer((q,r)=>r.end('${svc.name} is running on RailHost')).listen(process.env.PORT||3000,'0.0.0.0')\" > server.js; ",
-        'Python' =>
-          "test -f app.py || printf '%s\\n' 'import os,http.server' \"http.server.HTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),http.server.SimpleHTTPRequestHandler).serve_forever()\" > app.py; ",
         _ => '',
       };
     })));
@@ -1410,6 +1423,9 @@ wait \$PID
   // Databases have no proxy: their port itself moves and a running
   // database restarts on it.
   Future<String?> savePublicPort(Svc svc, int newPort) async {
+    if (newPort < 1024 || newPort > 65535) {
+      return 'Port must be between 1024 and 65535.';
+    }
     final warning = await portWarning(svc, newPort);
     if (warning != null) return warning;
     if (newPort == publicPort(svc)) return null;
@@ -2149,11 +2165,17 @@ wait \$PID
       // generated into .env and imported above). Snapshot it as the
       // attempted set; edits after the process starts stage again.
       markVarsAttempted(svc);
+      // Create-empty services start with no files; seed the entry
+      // file their start command expects (Node/Python included).
       final seed = switch (svc.kind) {
         'PHP' || 'WordPress' =>
           "test -f index.php || printf '%s' '<h1>${svc.name} is running on RailHost</h1>' > index.php; ",
         'Static' =>
           "test -f index.html || printf '%s' '<h1>${svc.name} is running on RailHost</h1>' > index.html; ",
+        'Node.js' =>
+          "test -f server.js || printf '%s' \"require('http').createServer((q,r)=>r.end('${svc.name} is running on RailHost')).listen(process.env.PORT||3000,'0.0.0.0')\" > server.js; ",
+        'Python' =>
+          "test -f app.py || printf '%s\\n' 'import os,http.server' \"http.server.HTTPServer(('0.0.0.0',int(os.environ.get('PORT','8000'))),http.server.SimpleHTTPRequestHandler).serve_forever()\" > app.py; ",
         _ => '',
       };
       // Project-local tools first: .venv/bin/python3 and
@@ -2174,7 +2196,7 @@ wait \$PID
       // done above, then datadir init + user creation). Wait for the
       // script's own ready line so Active means queries will work, not
       // merely that the port opened during setup.
-      final waitLoops = svc.isDatabase ? 240 : 40;
+      final waitLoops = svc.isDatabase ? 240 : 180;
       for (var i = 0; i < waitLoops && !ok; i++) {
         if (await cancelled()) { ok = false; break; }
         await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -2205,7 +2227,11 @@ wait \$PID
         await engine.invokeMethod('stop',
             {'id': svc.id, 'name': svc.name, 'port': svc.port});
       }
-    } catch (_) { ok = false; }
+    } catch (e) {
+      ok = false;
+      // The reason belongs in the deployment log, not swallowed.
+      dep.logs = [...dep.logs, maskSecrets('Deploy failed: $e')];
+    }
     // appliedVars was snapshotted when the attempt started (and when
     // the env was finalized), success or failure. Do not re-snapshot
     // here: an edit made while deploying must stage again.
@@ -2226,11 +2252,14 @@ wait \$PID
       await engine.invokeMethod('foreground', {'on': true});
     }
     log(wasCancelled ? 'Deploy cancelled for ${svc.name} (Stop)'
-        : ok ? 'Deployed ${svc.name}' : 'Deployment failed for ${svc.name}');
+        : ok
+            ? 'Deployed ${svc.name}'
+            : 'Deployment failed for ${svc.name}'
+                '${dep.logs.isEmpty ? '' : ': ${dep.logs.last}'}');
     await save();
   }
   Svc addImported(Map<dynamic, dynamic> r) {
-    var name = (r['name'] ?? 'my-app').toString();
+    var name = uniqueServiceName((r['name'] ?? 'my-app').toString());
     // Imported projects get a random port too; the detected standard
     // port (3000/8080/...) is exactly what collides with other apps.
     final port = randomFreePort();
@@ -6568,8 +6597,8 @@ void showNewService(BuildContext context) {
       actions: [
         GhostButton('Cancel', onTap: () => Navigator.pop(ctx)),
         SignalButton('Create empty', onTap: () {
-          final name = nameC.text.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9-]+'), '-');
-          if (name.isEmpty) return;
+          if (nameC.text.trim().isEmpty) return;
+          final name = store.uniqueServiceName(nameC.text);
           final created = Svc('s${DateTime.now().millisecondsSinceEpoch}', name, kind,
               store.randomFreePort(), commands[kind]!,
               projectId: store.activeProject.id);
