@@ -469,10 +469,89 @@ class Store extends ChangeNotifier {
   }
   // Folders in Ubuntu with no matching service (left by older deletes).
   List<Map<String, dynamic>> orphanFolders = [];
+  // Revision of the saved state this engine last loaded or wrote.
+  // The UI engine and the headless background engine each hold their
+  // own Store; without this, the background engine's stale copy
+  // could resurrect stopped/deleted services and overwrite edits.
+  int stateRevision = 0;
+  void _applyState(Map<String, dynamic> j) {
+    stateRevision = (j['stateRevision'] as num?)?.toInt() ?? 0;
+    final savedProjects = (j['projects'] as List? ?? [])
+        .map((e) => Project.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+    if (savedProjects.isNotEmpty) {
+      projects = savedProjects;
+      activeProjectId = j['activeProjectId'] ?? projects.first.id;
+      if (!projects.any((p) => p.id == activeProjectId)) {
+        activeProjectId = projects.first.id;
+      }
+    } else {
+      projects = [Project('p1', j['projectName'] ?? 'my-project',
+          desc: j['projectDesc'] ?? '', favorite: j['favorite'] ?? true)];
+      activeProjectId = 'p1';
+    }
+    // Legacy projects have no timestamps: keep saved order as
+    // creation order, most recent = last in the saved list.
+    for (var i = 0; i < projects.length; i++) {
+      if (projects[i].createdAt == 0) projects[i].createdAt = i + 1;
+      if (projects[i].updatedAt == 0) {
+        projects[i].updatedAt = projects[i].createdAt;
+      }
+    }
+    projectsSort = const {'Recent', 'Creation', 'Alphabetical'}
+            .contains(j['projectsSort'])
+        ? j['projectsSort']
+        : 'Recent';
+    projectsGrid = j['projectsGrid'] ?? true;
+    environment = j['environment'] ?? 'production';
+    pkgVersions.clear(); pkgVersions.addAll(Map<String, String>.from(j['pkgVersions'] ?? {}));
+    lang = j['lang'] ?? 'en';
+    services = (j['services'] as List? ?? []).map((e) => Svc.fromJson(e)).toList();
+    deployments = (j['deployments'] as List? ?? []).map((e) => Deployment.fromJson(e)).toList();
+    sharedVars = Map<String, String>.from(j['shared'] ?? {});
+    activity = List<String>.from(j['activity'] ?? []);
+    for (final svc in services) {
+      if (!projects.any((p) => p.id == svc.projectId)) {
+        svc.projectId = activeProject.id;
+      }
+      // Old configs have no desiredRunning: an Active deployment
+      // means the user left it running, so the restart policy
+      // owns it. A deliberate Stop marks deployments Removed.
+      if (!svc.desiredRunning && deployments.any(
+          (d) => d.svcId == svc.id && d.status == 'Active')) {
+        svc.desiredRunning = true;
+      }
+      svc.health = normalizeHealthPath(svc.health);
+      if (svc.memLimit < 0) svc.memLimit = 0;
+    }
+  }
+  // Reload saved state when another engine wrote a newer revision.
+  // SharedPreferences caches per engine, so reload() is required to
+  // even see the other engine's write.
+  Future<bool> reloadStateIfNewer() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.reload();
+      final raw = p.getString('state');
+      if (raw == null) return false;
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      final rev = (j['stateRevision'] as num?)?.toInt() ?? 0;
+      if (rev <= stateRevision) return false;
+      _applyState(j);
+      for (final svc in services.where((x) => x.isDatabase)) {
+        normalizeDatabase(svc);
+      }
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
   Future<void> load() async {
     initializing = true;
     notifyListeners();
     final p = await SharedPreferences.getInstance();
+    await p.reload();
     final raw = p.getString('state');
     if (raw != null) {
       final j = jsonDecode(raw) as Map<String, dynamic>;
@@ -482,54 +561,7 @@ class Store extends ChangeNotifier {
         await _migrationStep('Preparing data…', 0.1);
         await _migrationStep('Initializing projects…', 0.3);
       }
-      final savedProjects = (j['projects'] as List? ?? [])
-          .map((e) => Project.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
-      if (savedProjects.isNotEmpty) {
-        projects = savedProjects;
-        activeProjectId = j['activeProjectId'] ?? projects.first.id;
-        if (!projects.any((p) => p.id == activeProjectId)) {
-          activeProjectId = projects.first.id;
-        }
-      } else {
-        projects = [Project('p1', j['projectName'] ?? 'my-project',
-            desc: j['projectDesc'] ?? '', favorite: j['favorite'] ?? true)];
-        activeProjectId = 'p1';
-      }
-      // Legacy projects have no timestamps: keep saved order as
-      // creation order, most recent = last in the saved list.
-      for (var i = 0; i < projects.length; i++) {
-        if (projects[i].createdAt == 0) projects[i].createdAt = i + 1;
-        if (projects[i].updatedAt == 0) {
-          projects[i].updatedAt = projects[i].createdAt;
-        }
-      }
-      projectsSort = const {'Recent', 'Creation', 'Alphabetical'}
-              .contains(j['projectsSort'])
-          ? j['projectsSort']
-          : 'Recent';
-      projectsGrid = j['projectsGrid'] ?? true;
-      environment = j['environment'] ?? 'production';
-      pkgVersions.addAll(Map<String, String>.from(j['pkgVersions'] ?? {}));
-      lang = j['lang'] ?? 'en';
-      services = (j['services'] as List? ?? []).map((e) => Svc.fromJson(e)).toList();
-      deployments = (j['deployments'] as List? ?? []).map((e) => Deployment.fromJson(e)).toList();
-      sharedVars = Map<String, String>.from(j['shared'] ?? {});
-      activity = List<String>.from(j['activity'] ?? []);
-      for (final svc in services) {
-        if (!projects.any((p) => p.id == svc.projectId)) {
-          svc.projectId = activeProject.id;
-        }
-        // Old configs have no desiredRunning: an Active deployment
-        // means the user left it running, so the restart policy
-        // owns it. A deliberate Stop marks deployments Removed.
-        if (!svc.desiredRunning && deployments.any(
-            (d) => d.svcId == svc.id && d.status == 'Active')) {
-          svc.desiredRunning = true;
-        }
-        svc.health = normalizeHealthPath(svc.health);
-        if (svc.memLimit < 0) svc.memLimit = 0;
-      }
+      _applyState(j);
       if (migrating) {
         await _migrationStep('Initializing services and ports…', 0.55);
       }
@@ -597,8 +629,29 @@ class Store extends ChangeNotifier {
   }
   Future<void> save() async {
     final p = await SharedPreferences.getInstance();
+    await p.reload();
+    final rawSaved = p.getString('state');
+    if (rawSaved != null) {
+      try {
+        final savedRev = (jsonDecode(rawSaved)['stateRevision'] as num?)
+                ?.toInt() ??
+            0;
+        if (savedRev > stateRevision) {
+          if (backgroundMode) {
+            // The UI wrote newer state (user edit, stop, delete).
+            // Never overwrite it with this engine's stale copy;
+            // reload and let the next supervisor cycle re-derive.
+            await reloadStateIfNewer();
+            return;
+          }
+          stateRevision = savedRev;
+        }
+      } catch (_) {}
+    }
+    stateRevision++;
     await p.setString('state', jsonEncode({
       'configVersion': configVersion,
+      'stateRevision': stateRevision,
       'projectName': projectName, 'projectDesc': projectDesc,
       'projects': projects.map((p) => p.toJson()).toList(),
       'activeProjectId': activeProjectId,
@@ -613,6 +666,7 @@ class Store extends ChangeNotifier {
   }
   void log(String msg) { activity.insert(0, '${DateTime.now().millisecondsSinceEpoch}|$msg'); save(); }
   Future<void> refreshInfo() async {
+    if (backgroundMode) await reloadStateIfNewer();
     try {
       info = Map<String, dynamic>.from(await engine.invokeMethod('info'));
       for (final s in services) {
@@ -2725,7 +2779,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override void didChangeAppLifecycleState(AppLifecycleState state) {
     // Background engine supervises while the UI is not resumed.
     store.uiResumed = state == AppLifecycleState.resumed;
-    if (store.uiResumed) store.refreshInfo();
+    if (store.uiResumed) { store.reloadStateIfNewer().then((_) => store.refreshInfo()); }
   }
   @override void dispose() {
     WidgetsBinding.instance.removeObserver(this);

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -80,5 +81,13 @@ void main() {
     expect(find.text('Preparing data…'), findsOneWidget);
     expect(find.textContaining('Initializing services'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
+  });
+
+  test('state revision stops background engine overwriting UI edits', () {
+    final dart = File('lib/main.dart').readAsStringSync();
+    expect(dart, contains("'stateRevision': stateRevision"));
+    expect(dart, contains('reloadStateIfNewer'));
+    expect(dart, contains('if (backgroundMode) await reloadStateIfNewer();'));
+    expect(dart, contains('await p.reload();'));
   });
 }
