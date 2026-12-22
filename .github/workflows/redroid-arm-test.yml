@@ -1,0 +1,60 @@
+name: Redroid ARM full test (prototype)
+on:
+  workflow_dispatch:
+  push:
+    branches: [test/redroid-arm]
+    paths: [.github/workflows/redroid-arm-test.yml]
+jobs:
+  redroid:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Host info
+        run: uname -a; nproc; free -h; ls /dev/binder* /dev/ashmem 2>&1 || true; grep -w binder /proc/devices || true
+      - name: Install adb and kernel modules
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq adb linux-modules-extra-$(uname -r) || sudo apt-get install -y -qq adb
+          sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" || true
+          sudo modprobe ashmem_linux || true
+          ls -l /dev/binder* /dev/ashmem 2>&1 || true
+      - name: Start Redroid ARM64
+        run: |
+          docker run -itd --rm --privileged --pull always -v ~/redroid-data:/data -p 5555:5555 --name android-test redroid/redroid:14.0.0_64only-latest androidboot.use_memfd=1
+          docker ps
+      - name: Wait for Android boot
+        run: |
+          for i in $(seq 1 60); do
+            adb connect localhost:5555 >/dev/null 2>&1 || true
+            B=$(adb -s localhost:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            echo "try $i boot_completed=$B"
+            [ "$B" = "1" ] && break
+            sleep 5
+          done
+          adb devices
+          adb -s localhost:5555 shell getprop ro.product.cpu.abi
+          adb -s localhost:5555 shell uname -m
+      - name: Download and install RailHost ARM64 APK
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v0.1.1 --repo arifrenggy/RailHost --pattern '*.apk' --dir .
+          ls -lh *.apk
+          adb -s localhost:5555 install -r *.apk
+      - name: Launch RailHost and capture
+        run: |
+          adb -s localhost:5555 shell am start -n com.railhost.arifrenggy/.MainActivity
+          sleep 15
+          adb -s localhost:5555 exec-out screencap -p > railhost-redroid.png
+          adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml
+          adb -s localhost:5555 pull /sdcard/window_dump.xml . || true
+          adb -s localhost:5555 logcat -d > logcat.txt || true
+          tail -50 logcat.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: redroid-arm-evidence
+          path: |
+            railhost-redroid.png
+            window_dump.xml
+            logcat.txt
+          if-no-files-found: ignore
