@@ -1401,16 +1401,28 @@ wait \$PID
   // Variables -> .env, merged into the existing file so comments,
   // blank lines and ordering are preserved. [existing] overrides the
   // file read (example copy, raw editor text).
-  Future<void> syncEnvToFile(Svc svc, {String? existing}) async {
-    if (svc.isDatabase || !installed) return;
+  // Last .env sync error per service, shown in Variables instead of
+  // silently claiming sync.
+  final Map<String, String> envSyncError = {};
+  Future<String?> syncEnvToFile(Svc svc, {String? existing}) async {
+    if (svc.isDatabase || !installed) return null;
     final current = existing ?? await readEnvFile(svc);
+    // .env gets resolved values (shared variables included), never
+    // raw ${{service.KEY}} references a framework would read literally.
+    final resolved = resolveVars(svc);
     final content =
-        current == null ? formatEnv(svc.vars) : mergeEnv(current, svc.vars);
+        current == null ? formatEnv(resolved) : mergeEnv(current, resolved);
     try {
       await engine.invokeMethod('writeFile',
           {'service': svc.name, 'path': '.env', 'content': content});
       svc.envHash = envHashOf(content);
-    } catch (_) {}
+      envSyncError.remove(svc.id);
+      return null;
+    } catch (e) {
+      envSyncError[svc.id] = '.env sync failed: $e';
+      notifyListeners();
+      return envSyncError[svc.id];
+    }
   }
 
   // ---- Networking ----
@@ -4800,9 +4812,13 @@ class _VariablesTabState extends State<VariablesTab> {
     });
   }
   Future<void> persistVars({String? existing}) async {
-    await store.syncEnvToFile(widget.svc, existing: existing);
+    final error =
+        await store.syncEnvToFile(widget.svc, existing: existing);
     await store.save();
-    if (mounted) setState(() => envStatus = '.env and Variables are in sync.');
+    if (mounted) {
+      setState(() => envStatus =
+          error ?? '.env and Variables are in sync.');
+    }
   }
 
   Future<void> showVariableForm({String? existingName}) async {
