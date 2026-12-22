@@ -1,0 +1,211 @@
+name: Redroid ARM full test
+# Manual only. This job runs a third-party Redroid image privileged
+# inside an ephemeral GitHub ARM runner, so it must never receive
+# signing keys, tokens, or any other secret. The only credential it
+# uses is the default read-only GITHUB_TOKEN to download the public
+# release APK.
+on:
+  workflow_dispatch:
+    inputs:
+      template:
+        description: Framework template to create and deploy
+        type: choice
+        default: Express
+        options: [Laravel, Express, Flask, Django, FastAPI, Next.js]
+      build_current:
+        description: Build a debug ARM64 APK from this commit instead of testing the v0.1.1 release
+        type: boolean
+        default: false
+permissions: { contents: read }
+concurrency:
+  group: redroid-arm-test
+  cancel-in-progress: false
+jobs:
+  build-current-apk:
+    if: inputs.build_current
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17", cache: gradle }
+      - id: proot-cache
+        uses: actions/cache@v4
+        with:
+          path: android/app/src/main/jniLibs/arm64-v8a
+          key: ${{ runner.os }}-proot-${{ hashFiles('scripts/build-proot-android.sh') }}
+      - name: Ensure Android SDK pieces
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          MISSING=""
+          [ -d "$SDK_ROOT/platforms/android-35" ] || MISSING="$MISSING platforms;android-35"
+          [ -d "$SDK_ROOT/build-tools/35.0.0" ] || MISSING="$MISSING build-tools;35.0.0"
+          if [ "${{ steps.proot-cache.outputs.cache-hit }}" != "true" ] && [ ! -d "$SDK_ROOT/ndk/27.2.12479018" ]; then
+            MISSING="$MISSING ndk;27.2.12479018"
+          fi
+          if [ -n "$MISSING" ]; then
+            SDKMANAGER="$(ls "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -1)"
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" $MISSING
+          fi
+      - name: Build PRoot and loader for arm64-v8a
+        if: steps.proot-cache.outputs.cache-hit != 'true'
+        run: ./scripts/build-proot-android.sh
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.27.4', channel: stable, cache: true }
+      - run: flutter pub get
+      - run: flutter test
+      - name: Build debug ARM64 APK from this commit (test only, no signing secret)
+        run: flutter build apk --debug --split-per-abi --target-platform android-arm64
+      - uses: actions/upload-artifact@v4
+        with: { name: railhost-redroid-test-apk, path: build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk, if-no-files-found: error }
+  redroid:
+    needs: [build-current-apk]
+    if: ${{ !cancelled() && (needs.build-current-apk.result == 'success' || needs.build-current-apk.result == 'skipped') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      TEMPLATE: ${{ inputs.template }}
+    steps:
+      - name: Host info
+        run: uname -a; nproc; free -h; ls /dev/binder* /dev/ashmem 2>&1 || true; grep -w binder /proc/devices || true
+      - name: Install adb and kernel modules
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq adb linux-modules-extra-$(uname -r) || sudo apt-get install -y -qq adb
+          sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" || true
+          sudo modprobe ashmem_linux || true
+          ls -l /dev/binder* /dev/ashmem 2>&1 || true
+      - name: Start Redroid ARM64
+        run: |
+          docker run -itd --rm --privileged --pull always -v ~/redroid-data:/data -p 5555:5555 --name android-test redroid/redroid:14.0.0_64only-latest androidboot.use_memfd=1
+          docker ps
+      - name: Wait for Android boot
+        run: |
+          for i in $(seq 1 60); do
+            adb connect localhost:5555 >/dev/null 2>&1 || true
+            B=$(adb -s localhost:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            echo "try $i boot_completed=$B"
+            [ "$B" = "1" ] && break
+            sleep 5
+          done
+          adb devices
+          adb -s localhost:5555 shell getprop ro.product.cpu.abi
+          adb -s localhost:5555 shell uname -m
+      - name: Download current-commit test APK
+        if: inputs.build_current
+        uses: actions/download-artifact@v4
+        with: { name: railhost-redroid-test-apk }
+      - name: Download and install RailHost ARM64 APK
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          if [ "${{ inputs.build_current }}" != "true" ]; then
+            gh release download v0.1.1 --repo arifrenggy/RailHost --pattern '*.apk' --dir .
+          fi
+          ls -lh *.apk
+          adb -s localhost:5555 install -r *.apk
+      - name: Launch RailHost, install Ubuntu, capture
+        run: |
+          cat > /tmp/tap.py <<'PYEOF'
+          import re,subprocess,sys,time
+          target=sys.argv[1]; timeout=int(sys.argv[2]) if len(sys.argv)>2 else 60
+          end=time.time()+timeout
+          while time.time()<end:
+            subprocess.run(['adb','-s','localhost:5555','shell','uiautomator','dump','/sdcard/window_dump.xml'],capture_output=True)
+            xml=subprocess.run(['adb','-s','localhost:5555','exec-out','cat','/sdcard/window_dump.xml'],capture_output=True,text=True).stdout
+            for node in re.findall(r'<node [^>]+>',xml):
+              label=' '.join(re.findall(r'(?:text|content-desc)="([^"]*)"',node))
+              b=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',node)
+              exact=target.startswith('='); t=target[1:] if exact else target
+              if b and ((label.strip().lower()==t.lower()) if exact else (t.lower() in label.lower())):
+                x=(int(b.group(1))+int(b.group(3)))//2; y=(int(b.group(2))+int(b.group(4)))//2
+                print(f'tap {target!r} at {x},{y} label={label!r}')
+                subprocess.run(['adb','-s','localhost:5555','shell','input','tap',str(x),str(y)])
+                sys.exit(0)
+            time.sleep(3)
+          print(f'NOT FOUND: {target}'); sys.exit(1)
+          PYEOF
+          adb -s localhost:5555 shell pm grant com.railhost.arifrenggy android.permission.POST_NOTIFICATIONS || true
+          adb -s localhost:5555 shell dumpsys deviceidle whitelist +com.railhost.arifrenggy || true
+          adb -s localhost:5555 shell am start -n com.railhost.arifrenggy/.MainActivity
+          sleep 10
+          python3 /tmp/tap.py ALLOW 30 || true
+          sleep 3
+          python3 /tmp/tap.py "Install Ubuntu" 60 || python3 /tmp/tap.py "Ubuntu" 30
+          for i in $(seq 1 30); do
+            sleep 10
+            adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+            TXT=$(adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml 2>/dev/null | grep -oE '(text|content-desc)="[^"]*"' | head -30)
+            echo "wait $i: $TXT" | head -c 600; echo
+            echo "$TXT" | grep -qiE 'Projects|New service|Packages' && break
+          done
+          python3 /tmp/tap.py "No services" 30 || true
+          sleep 3
+          python3 /tmp/tap.py "Add service" 30 || python3 /tmp/tap.py "=Add" 30 || true
+          sleep 3
+          adb -s localhost:5555 exec-out screencap -p > railhost-new-service.png
+          adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+          adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml | grep -oE 'content-desc="[^"]*"' | sort -u | head -40
+          for i in 1 2 3; do adb -s localhost:5555 shell input swipe 360 750 360 300 800; sleep 2; done
+          adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+          adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml | grep -oE 'content-desc="[^"]*"' | sort -u | head -40
+          cat > /tmp/tap_row.py <<'PYEOF'
+          import subprocess,re,sys,time
+          def dump():
+              subprocess.run(['adb','-s','localhost:5555','shell','uiautomator','dump','/sdcard/window_dump.xml'],capture_output=True)
+              return subprocess.run(['adb','-s','localhost:5555','exec-out','cat','/sdcard/window_dump.xml'],capture_output=True,text=True).stdout
+          for attempt in range(15):
+              xml=dump(); nodes=[]
+              for m in re.finditer(r'<node[^>]*>',xml):
+                  n=m.group(0)
+                  lab=' '.join(re.findall(r'(?:text|content-desc)="([^"]*)"',n))
+                  b=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',n)
+                  if b: nodes.append((lab.strip(),(int(b.group(1))+int(b.group(3)))//2,(int(b.group(2))+int(b.group(4)))//2))
+              import os; exp=[n for n in nodes if n[0]==os.environ.get('TEMPLATE','Express')]
+              cre=[n for n in nodes if n[0]=='Create']
+              if exp and cre:
+                  y=exp[0][2]; best=min(cre,key=lambda c:abs(c[2]-y))
+                  print('tap Create row',best,'template y',y)
+                  subprocess.run(['adb','-s','localhost:5555','shell','input','tap',str(best[1]),str(best[2])])
+                  break
+              time.sleep(2)
+          else: print('ROW NOT FOUND')
+          PYEOF
+          python3 /tmp/tap_row.py
+          for i in $(seq 1 120); do
+            sleep 10
+            adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+            TXT=$(adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml 2>/dev/null | grep -oE 'content-desc="[^"]*"' | head -40)
+            echo "deploy wait $i: $TXT" | head -c 800; echo
+            echo "$TXT" | grep -qiE 'Online|FAILED|Failed' && break
+          done
+          python3 /tmp/tap.py "View logs" 20 || true
+          sleep 3
+          : > deployment-log.txt
+          for i in $(seq 1 12); do
+            adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+            adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml > window_dump.xml || true
+            grep -oE '(text|content-desc)="[^"]*"' window_dump.xml >> deployment-log.txt || true
+            adb -s localhost:5555 shell input swipe 360 650 360 250 600
+            sleep 2
+          done
+          sort -u deployment-log.txt | head -200
+          adb -s localhost:5555 exec-out screencap -p > railhost-logs.png || true
+          adb -s localhost:5555 exec-out screencap -p > railhost-redroid.png
+          adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml
+          adb -s localhost:5555 pull /sdcard/window_dump.xml . || true
+          adb -s localhost:5555 logcat -d > logcat.txt || true
+          tail -50 logcat.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: redroid-arm-evidence
+          path: |
+            railhost-redroid.png
+            railhost-new-service.png
+            railhost-logs.png
+            window_dump.xml
+            logcat.txt
+            deployment-log.txt
+          if-no-files-found: ignore
