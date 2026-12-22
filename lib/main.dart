@@ -490,8 +490,21 @@ class Store extends ChangeNotifier {
   // own Store; without this, the background engine's stale copy
   // could resurrect stopped/deleted services and overwrite edits.
   int stateRevision = 0;
+  // Unknown top-level fields from a newer APK version, preserved
+  // verbatim on save so a downgrade does not silently drop them.
+  Map<String, dynamic> extraStateFields = {};
   void _applyState(Map<String, dynamic> j) {
     stateRevision = (j['stateRevision'] as num?)?.toInt() ?? 0;
+    const known = {
+      'configVersion', 'stateRevision', 'projects', 'activeProjectId',
+      'projectName', 'projectDesc', 'favorite', 'projectsSort',
+      'projectsGrid', 'environment', 'pkgVersions', 'lang', 'services',
+      'deployments', 'shared', 'activity',
+    };
+    extraStateFields = {
+      for (final e in j.entries)
+        if (!known.contains(e.key)) e.key: e.value,
+    };
     final savedProjects = (j['projects'] as List? ?? [])
         .map((e) => Project.fromJson(Map<String, dynamic>.from(e)))
         .toList();
@@ -575,11 +588,36 @@ class Store extends ChangeNotifier {
     notifyListeners();
     final p = await SharedPreferences.getInstance();
     await p.reload();
-    final raw = p.getString('state');
+    var raw = p.getString('state');
+    Map<String, dynamic>? parsed;
     if (raw != null) {
-      final j = jsonDecode(raw) as Map<String, dynamic>;
+      try {
+        parsed = jsonDecode(raw) as Map<String, dynamic>;
+      } catch (_) {
+        // Corrupt state: keep the broken copy for inspection, fall
+        // back to the pre-migration backup, else start fresh. The
+        // app must never lock on a loading screen over bad JSON.
+        await p.setString('state-corrupt', raw);
+        raw = p.getString('state-backup');
+        if (raw != null) {
+          try {
+            parsed = jsonDecode(raw) as Map<String, dynamic>;
+          } catch (_) {
+            parsed = null;
+          }
+        }
+        activity.insert(0,
+            '${DateTime.now().millisecondsSinceEpoch}|Saved state was '
+            'corrupt; ${parsed != null ? 'restored the backup copy' : 'started fresh, broken copy kept'}');
+      }
+    }
+    if (parsed != null) {
+      final j = parsed;
       final savedVersion = (j['configVersion'] as num?)?.toInt() ?? 0;
       migrating = savedVersion < configVersion;
+      if (migrating && raw != null) {
+        await p.setString('state-backup', raw);
+      }
       if (migrating) {
         await _migrationStep('Preparing data…', 0.1);
         await _migrationStep('Initializing projects…', 0.3);
@@ -673,6 +711,7 @@ class Store extends ChangeNotifier {
     }
     stateRevision++;
     await p.setString('state', jsonEncode({
+      ...extraStateFields,
       'configVersion': configVersion,
       'stateRevision': stateRevision,
       'projectName': projectName, 'projectDesc': projectDesc,

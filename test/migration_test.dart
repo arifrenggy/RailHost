@@ -90,4 +90,25 @@ void main() {
     expect(dart, contains('if (backgroundMode) await reloadStateIfNewer();'));
     expect(dart, contains('await p.reload();'));
   });
+
+  test('corrupt state does not lock the app, backup restored', () async {
+    SharedPreferences.setMockInitialValues({
+      'state': '{not json',
+      'state-backup': jsonEncode({
+        'configVersion': Store.configVersion,
+        'projects': [Project('p1', 'recovered').toJson()],
+        'activeProjectId': 'p1',
+        'services': [],
+        'futureField': {'x': 1},
+      }),
+    });
+    await store.load();
+    expect(store.initializing, isFalse);
+    expect(store.projectName, 'recovered');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('state-corrupt'), '{not json');
+    await store.save();
+    final saved = jsonDecode(prefs.getString('state')!) as Map;
+    expect(saved['futureField'], {'x': 1});
+  });
 }
