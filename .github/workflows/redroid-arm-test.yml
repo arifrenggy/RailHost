@@ -80,7 +80,6 @@ jobs:
           python3 /tmp/tap.py "Add service" 30 || python3 /tmp/tap.py "=Add" 30 || true
           sleep 3
           adb -s localhost:5555 exec-out screencap -p > railhost-new-service.png
-            railhost-logs.png
           adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
           adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml | grep -oE 'content-desc="[^"]*"' | sort -u | head -40
           for i in 1 2 3; do adb -s localhost:5555 shell input swipe 360 750 360 300 800; sleep 2; done
