@@ -67,12 +67,25 @@ jobs:
           python3 /tmp/tap.py ALLOW 30 || true
           sleep 3
           python3 /tmp/tap.py "Install Ubuntu" 60 || python3 /tmp/tap.py "Ubuntu" 30
-          for i in $(seq 1 40); do
+          for i in $(seq 1 30); do
             sleep 10
             adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
-            TXT=$(adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml 2>/dev/null | grep -o 'text="[^"]*"' | head -20)
+            TXT=$(adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml 2>/dev/null | grep -oE '(text|content-desc)="[^"]*"' | head -30)
             echo "wait $i: $TXT" | head -c 600; echo
             echo "$TXT" | grep -qiE 'Projects|New service|Packages' && break
+          done
+          python3 /tmp/tap.py "New" 30 || true
+          sleep 3
+          adb -s localhost:5555 exec-out screencap -p > railhost-new-service.png
+          adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+          adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml | grep -oE 'content-desc="[^"]*"' | sort -u | head -40
+          python3 /tmp/tap.py "Express" 30 || true
+          for i in $(seq 1 60); do
+            sleep 10
+            adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+            TXT=$(adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml 2>/dev/null | grep -oE 'content-desc="[^"]*"' | head -40)
+            echo "deploy wait $i: $TXT" | head -c 800; echo
+            echo "$TXT" | grep -qiE 'Online|FAILED|Failed' && break
           done
           adb -s localhost:5555 exec-out screencap -p > railhost-redroid.png
           adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml
@@ -85,6 +98,7 @@ jobs:
           name: redroid-arm-evidence
           path: |
             railhost-redroid.png
+            railhost-new-service.png
             window_dump.xml
             logcat.txt
           if-no-files-found: ignore
