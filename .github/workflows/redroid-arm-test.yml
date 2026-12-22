@@ -82,7 +82,7 @@ jobs:
           adb -s localhost:5555 exec-out screencap -p > railhost-new-service.png
           adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
           adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml | grep -oE 'content-desc="[^"]*"' | sort -u | head -40
-          for i in 1 2 3 4 5 6; do adb -s localhost:5555 shell input swipe 360 750 360 300 800; sleep 2; done
+          for i in 1 2 3; do adb -s localhost:5555 shell input swipe 360 750 360 300 800; sleep 2; done
           adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
           adb -s localhost:5555 exec-out cat /sdcard/window_dump.xml | grep -oE 'content-desc="[^"]*"' | sort -u | head -40
           python3 /tmp/tap.py "Express" 30 || true
