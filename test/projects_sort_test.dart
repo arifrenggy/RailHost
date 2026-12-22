@@ -82,4 +82,22 @@ void main() {
     await tester.pump();
     expect(find.byType(GridView), findsOneWidget);
   });
+
+  test('shared variables and environment are per project', () {
+    final a = Project('pa', 'a', environment: 'production',
+        sharedVars: {'MODE': 'a'});
+    final b = Project('pb', 'b', environment: 'staging',
+        sharedVars: {'MODE': 'b'});
+    store.projects = [a, b];
+    store.activeProjectId = 'pa';
+    final svcB = Svc('sb', 'svc-b', 'Node.js', 3000, 'node server.js',
+        projectId: 'pb');
+    store.services = [svcB];
+    expect(store.environment, 'production');
+    expect(store.sharedVars['MODE'], 'a');
+    expect(store.resolveVars(svcB)['MODE'], 'b');
+    final round = Project.fromJson(b.toJson());
+    expect(round.environment, 'staging');
+    expect(round.sharedVars['MODE'], 'b');
+  });
 }

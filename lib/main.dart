@@ -288,6 +288,10 @@ class Deployment {
 class Project {
   String id, name, desc;
   bool favorite;
+  // Per-project, not global: Deploy all / Shared Variables /
+  // Environment in Project Settings must only affect this project.
+  String environment;
+  Map<String, String> sharedVars;
   // Sort keys for the Projects page: Creation = createdAt ascending,
   // Recent = updatedAt descending, Alphabetical = name. Legacy
   // projects without timestamps keep their saved order via the
@@ -295,16 +299,22 @@ class Project {
   int createdAt, updatedAt;
   Project(this.id, this.name,
       {this.desc = '', this.favorite = false,
+      this.environment = 'production',
+      Map<String, String>? sharedVars,
       int? createdAt, int? updatedAt})
-      : createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch,
+      : sharedVars = sharedVars ?? {},
+        createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch,
         updatedAt = updatedAt ?? createdAt ??
             DateTime.now().millisecondsSinceEpoch;
   void touch() => updatedAt = DateTime.now().millisecondsSinceEpoch;
   Map<String, dynamic> toJson() => {'id': id, 'name': name, 'desc': desc,
-      'favorite': favorite, 'createdAt': createdAt, 'updatedAt': updatedAt};
+      'favorite': favorite, 'createdAt': createdAt, 'updatedAt': updatedAt,
+      'environment': environment, 'sharedVars': sharedVars};
   factory Project.fromJson(Map<String, dynamic> j) => Project(
       j['id'] ?? 'p1', j['name'] ?? 'my-project',
       desc: j['desc'] ?? '', favorite: j['favorite'] ?? false,
+      environment: j['environment'] ?? 'production',
+      sharedVars: Map<String, String>.from(j['sharedVars'] ?? {}),
       createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
       updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0);
 }
@@ -387,12 +397,18 @@ class Store extends ChangeNotifier {
     save();
     return null;
   }
-  String environment = 'production';
+  String get environment => activeProject.environment;
+  set environment(String v) => activeProject.environment = v;
   String lang = 'en';
   String tr(String en, String id) => lang == 'id' ? id : en;
   List<Svc> services = [];
   List<Deployment> deployments = [];
-  Map<String, String> sharedVars = {};
+  Map<String, String> get sharedVars => activeProject.sharedVars;
+  set sharedVars(Map<String, String> v) => activeProject.sharedVars = v;
+  Map<String, String> sharedVarsFor(Svc svc) =>
+      projects.where((p) => p.id == svc.projectId).firstOrNull
+          ?.sharedVars ??
+      {};
   List<String> activity = [];
   Map<String, bool> running = {};
   final Set<String> deploying = {};
@@ -503,12 +519,19 @@ class Store extends ChangeNotifier {
         ? j['projectsSort']
         : 'Recent';
     projectsGrid = j['projectsGrid'] ?? true;
-    environment = j['environment'] ?? 'production';
+    // Legacy global environment/shared migrate to the active project.
+    if (j['environment'] != null &&
+        activeProject.environment == 'production') {
+      activeProject.environment = j['environment'];
+    }
     pkgVersions.clear(); pkgVersions.addAll(Map<String, String>.from(j['pkgVersions'] ?? {}));
     lang = j['lang'] ?? 'en';
     services = (j['services'] as List? ?? []).map((e) => Svc.fromJson(e)).toList();
     deployments = (j['deployments'] as List? ?? []).map((e) => Deployment.fromJson(e)).toList();
-    sharedVars = Map<String, String>.from(j['shared'] ?? {});
+    if (activeProject.sharedVars.isEmpty && j['shared'] != null) {
+      activeProject.sharedVars =
+          Map<String, String>.from(j['shared'] ?? {});
+    }
     activity = List<String>.from(j['activity'] ?? []);
     for (final svc in services) {
       if (!projects.any((p) => p.id == svc.projectId)) {
@@ -674,7 +697,7 @@ class Store extends ChangeNotifier {
       for (final v in [svc.dbPassword, svc.ngrokToken, svc.cfTunnelToken]) {
         if (v.length >= 4) out.add(v);
       }
-      for (final e in {...svc.vars, ...sharedVars}.entries) {
+      for (final e in {...svc.vars, ...sharedVarsFor(svc)}.entries) {
         if (keyLike.hasMatch(e.key) && e.value.length >= 4 &&
             !e.value.contains(r'${{')) {
           out.add(e.value);
@@ -1263,7 +1286,7 @@ wait \$PID
     }
   }
   Map<String, String> resolveVars(Svc svc) {
-    final all = {...sharedVars, ...svc.vars};
+    final all = {...sharedVarsFor(svc), ...svc.vars};
     final ref = RegExp(r'\$\{\{([\w-]+)\.(\w+)}}');
     return all.map((k, v) => MapEntry(k, v.replaceAllMapped(ref, (m) {
       final t = services.where((s) => s.name == m.group(1)).firstOrNull;
@@ -1289,7 +1312,7 @@ wait \$PID
     // already being applied, and deploy() clears the staged state
     // when the attempt starts (see below).
     if (deploying.contains(svc.id)) return false;
-    final wanted = {...sharedVars, ...svc.vars};
+    final wanted = {...sharedVarsFor(svc), ...svc.vars};
     if (wanted.length != svc.appliedVars.length) return true;
     return wanted.entries.any((e) => svc.appliedVars[e.key] != e.value);
   }
@@ -1297,7 +1320,7 @@ wait \$PID
   // Marking them attempted up front means a failed deploy does not
   // bring the banner back; only a later edit stages changes again.
   void markVarsAttempted(Svc svc) {
-    svc.appliedVars = {...sharedVars, ...svc.vars};
+    svc.appliedVars = {...sharedVarsFor(svc), ...svc.vars};
   }
 
   // ---- .env <-> Variables sync (both ways) ----
@@ -2402,7 +2425,9 @@ wait \$PID
       for (final k in stale) { other.vars.remove(k); other.appliedVars.remove(k); }
       if (stale.isNotEmpty) await syncEnvToFile(other);
     }
-    sharedVars.removeWhere((k, v) => v.contains(ref));
+    for (final proj in projects) {
+      proj.sharedVars.removeWhere((k, v) => v.contains(ref));
+    }
     await scanOrphans();
     log('Deleted service $name completely: process, tunnel, '
         '/root/apps/$name, /root/data/$name and variables');
@@ -2450,7 +2475,9 @@ wait \$PID
       other.appliedVars.updateAll((k, v) => fix(v));
       if (changed && other != svc) await syncEnvToFile(other);
     }
-    sharedVars.updateAll((k, v) => fix(v));
+    for (final proj in projects) {
+      proj.sharedVars.updateAll((k, v) => fix(v));
+    }
     if (svc.isDatabase) normalizeDatabase(svc, refreshVars: true);
     await syncEnvToFile(svc);
     log('Renamed service $oldName to $newName (folders, references)');
@@ -6700,7 +6727,7 @@ void showProjectSettings(BuildContext context) {
           settingsSection('Summary', Column(
               crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('${store.projectServices.length} services · $online online · '
-                '${store.deployments.length} deployments',
+                '${store.deployments.where((d) => store.projectServices.any((s) => s.id == d.svcId)).length} deployments',
                 style: const TextStyle(fontSize: 13)),
             Text('Environment: ${store.environment} · this phone only, '
                 'no cloud, no billing.',
@@ -6810,15 +6837,15 @@ void showProjectSettings(BuildContext context) {
                 }
               }),
             ])),
-          settingsSection('All services', Wrap(spacing: 8, children: [
+          settingsSection('Services in this project', Wrap(spacing: 8, children: [
             SignalButton('Deploy all', onTap: () async {
-              for (final svc in store.services.toList()) {
+              for (final svc in store.projectServices.toList()) {
                 await store.deploy(svc, 'Deploy all');
               }
               setState(() {});
             }),
             GhostButton('Stop all', onTap: () async {
-              for (final svc in store.services.toList()) {
+              for (final svc in store.projectServices.toList()) {
                 await store.stop(svc);
               }
               setState(() {});
