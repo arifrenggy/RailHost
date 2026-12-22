@@ -77,7 +77,7 @@ jobs:
           done
           python3 /tmp/tap.py "No services" 30 || true
           sleep 3
-          python3 /tmp/tap.py "=New" 30 || python3 /tmp/tap.py "New service" 30 || true
+          python3 /tmp/tap.py "Add service" 30 || python3 /tmp/tap.py "=Add" 30 || true
           sleep 3
           adb -s localhost:5555 exec-out screencap -p > railhost-new-service.png
           adb -s localhost:5555 shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
