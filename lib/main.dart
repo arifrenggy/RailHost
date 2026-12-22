@@ -2452,17 +2452,33 @@ wait \$PID
   // data folder, deployments and variable references.
   // Nothing is left in Ubuntu, so re-importing the same project keeps
   // its real name instead of becoming name-2.
-  Future<void> deleteService(Svc svc) async {
+  // Returns an error message, or null when fully deleted. State is
+  // only mutated after the native delete confirms, so a failure
+  // never leaves the UI claiming a service is gone while its
+  // folders/process remain.
+  Future<String?> deleteService(Svc svc) async {
     final name = svc.name;
     tunnelBusy.remove(svc.id);
     customBusy.remove(svc.id);
     await stopExposure(svc);
     try {
-      await engine.invokeMethod('deleteService', {
+      final r = Map<dynamic, dynamic>.from(
+          await engine.invokeMethod('deleteService', {
         'id': svc.id, 'name': svc.name, 'port': svc.port,
-      });
-    } catch (_) {
-      try { await stop(svc); } catch (_) {}
+      }) ?? {});
+      if (r['ok'] != true) {
+        final error = 'Delete incomplete for $name: '
+            'app folder deleted=${r['appDeleted']}, '
+            'data folder deleted=${r['dataDeleted']}. '
+            'The service stays listed; try again.';
+        log(error);
+        return error;
+      }
+    } catch (e) {
+      final error = 'Delete failed for $name: $e. '
+          'The service stays listed; try again.';
+      log(error);
+      return error;
     }
     services.remove(svc);
     deployments.removeWhere((d) => d.svcId == svc.id);
@@ -2488,6 +2504,7 @@ wait \$PID
     log('Deleted service $name completely: process, tunnel, '
         '/root/apps/$name, /root/data/$name and variables');
     await save();
+    return null;
   }
   // Rename safely: folders move in Ubuntu and every ${{old.
   // reference in Variables/shared/applied is
@@ -6587,8 +6604,14 @@ class _ServiceSettingsTabState extends State<ServiceSettingsTab> {
             GhostButton('Delete', color: red, onTap: () => setState(() => confirmDelete = true))
           else
             SignalButton('Tap again to delete ${svc.name}', onTap: () async {
-              await store.deleteService(svc);
-              if (context.mounted) Navigator.pop(context);
+              final error = await store.deleteService(svc);
+              if (!context.mounted) return;
+              if (error != null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(error)));
+              } else {
+                Navigator.pop(context);
+              }
             }),
         ])),
     ]);

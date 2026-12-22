@@ -1789,18 +1789,34 @@ object Engine {
         stopService(c, id, oldSafe, port)
         stopProxy(id)
         startedAt.remove(id)
+        val moved = mutableListOf<Pair<File, File>>()
         for ((from, to) in pairs) {
             if (!from.exists()) continue
             to.parentFile?.mkdirs()
             if (to.exists()) deleteTree(to) // empty placeholder only
-            if (!from.renameTo(to)) {
+            var okMove = from.renameTo(to)
+            if (!okMove) {
                 // Cross-device fallback: copy then delete.
-                val copied = runCatching { from.copyRecursively(to, overwrite = false) }.isSuccess
-                if (!copied || !deleteTree(from)) {
-                    return mapOf("ok" to false, "name" to oldSafe,
-                        "error" to "Could not move ${from.name} folder.")
-                }
+                val copied = runCatching {
+                    from.copyRecursively(to, overwrite = false) }.isSuccess
+                okMove = copied && deleteTree(from)
             }
+            if (!okMove) {
+                // Roll back folders already moved so rename is
+                // all-or-nothing, never half-renamed.
+                for ((doneFrom, doneTo) in moved.reversed()) {
+                    if (!doneTo.renameTo(doneFrom)) {
+                        runCatching {
+                            doneTo.copyRecursively(doneFrom, overwrite = false)
+                            deleteTree(doneTo)
+                        }
+                    }
+                }
+                return mapOf("ok" to false, "name" to oldSafe,
+                    "error" to "Could not move ${from.name} folder; " +
+                        "rename rolled back.")
+            }
+            moved += from to to
         }
         removeStaleLocalDomains(c)
         return mapOf("ok" to true, "name" to newSafe)
