@@ -1074,7 +1074,12 @@ object Engine {
         if (binary.isBlank() || packages.isBlank()) return true
         prepareRootfs(c)
         if (binary == "node") return ensureNode(c, id)
-        val check = shell(c, "command -v $binary >/dev/null 2>&1")
+        // Ubuntu Base ships python3 without venv/pip; existence of
+        // the binary is not enough for Python templates.
+        val probe = if (binary == "python3")
+            "command -v python3 >/dev/null 2>&1 && python3 -c 'import venv, ensurepip' >/dev/null 2>&1"
+            else "command -v $binary >/dev/null 2>&1"
+        val check = shell(c, probe)
         check.inputStream.bufferedReader().readText()
         if (check.waitFor() == 0) return true
         appendLog(id, "Runtime $binary not found. Installing $packages (first deploy can take a few minutes)…")
