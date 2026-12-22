@@ -181,7 +181,7 @@ void main() {
     expect(find.text('mariadb-volume'), findsOneWidget);
     expect(find.textContaining('/root/data/mariadb'), findsWidgets);
     expect(find.textContaining('/root/apps/mariadb'), findsWidgets);
-    expect(find.text('Backup ZIP'), findsOneWidget);
+    expect(find.text('Export volume ZIP'), findsOneWidget);
     expect(find.text('Empty volume'), findsOneWidget);
     expect(find.textContaining('Why are there apps and data'),
         findsOneWidget);
