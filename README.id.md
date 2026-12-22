@@ -349,7 +349,7 @@ dipasang menimpa APK resmi.
 Rilis resmi di-build GitHub Actions dari tag versi, dengan suite pengujian,
 verifikasi sertifikat penandatangan, dan berkas checksum `SHA256SUMS.txt`.
 Fingerprint SHA-256 sertifikat penandatangan resmi adalah
-`e86384ccb67d4379e46e4de6ba08026f81d3f93fafedb713a05c5bddbbc254fd`.
+`a2e9b7c70cee1a9a63d87e367a60d3a077df499040e4f62039748bf53c19d9fa`.
 
 ## Struktur Proyek
 
