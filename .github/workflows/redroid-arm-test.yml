@@ -180,7 +180,23 @@ jobs:
             echo "deploy wait $i: $TXT" | head -c 800; echo
             echo "$TXT" | grep -qiE 'Online|FAILED|Failed' && break
           done
-          python3 /tmp/tap.py "View logs" 20 || true
+          cat > /tmp/tap_logs.py <<'PYEOF'
+          import re,subprocess
+          subprocess.run(['adb','-s','localhost:5555','shell','uiautomator','dump','/sdcard/window_dump.xml'],capture_output=True)
+          xml=subprocess.run(['adb','-s','localhost:5555','exec-out','cat','/sdcard/window_dump.xml'],capture_output=True,text=True).stdout
+          for node in re.findall(r'<node [^>]+>',xml):
+            label=' '.join(re.findall(r'(?:text|content-desc)="([^"]*)"',node))
+            b=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',node)
+            if b and 'View logs' in label:
+              x1,y1,x2,y2=map(int,b.groups())
+              # Semantics merge the whole deployment card; the View
+              # logs link sits at its bottom-left.
+              x,y=x1+90,y2-70
+              print(f'tap View logs link at {x},{y} card={b.group(0)}')
+              subprocess.run(['adb','-s','localhost:5555','shell','input','tap',str(x),str(y)])
+              break
+          PYEOF
+          python3 /tmp/tap_logs.py || true
           sleep 3
           : > deployment-log.txt
           for i in $(seq 1 12); do
