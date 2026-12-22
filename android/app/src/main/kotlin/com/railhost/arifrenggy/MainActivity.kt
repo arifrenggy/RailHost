@@ -1415,13 +1415,26 @@ object Engine {
             "-b", "${File(c.filesDir, "tmp").absolutePath}:/tmp",
             "-w", "/root", "/bin/sh", "-lc", command
         )
+        // Guest variables must never reach the host PRoot process:
+        // a service variable like LD_PRELOAD or PROOT_LOADER would
+        // otherwise be loaded by the native host binary itself.
+        // Denylist loader/PRoot/Android host keys, then re-assert
+        // every host value after merging the guest environment.
+        val hostEnvKeys = setOf("PATH", "HOME", "USER", "LOGNAME",
+            "TMPDIR", "HOSTNAME")
+        for ((k, v) in env) {
+            val key = k.uppercase()
+            if (key in hostEnvKeys || key.startsWith("LD_") ||
+                key.startsWith("PROOT_") || key.startsWith("DYLD_") ||
+                key.startsWith("ANDROID_")) continue
+            pb.environment()[k] = v
+        }
         pb.environment()["PROOT_LOADER"] = File(nativeDir(c), "libproot-loader.so").absolutePath
         pb.environment()["PROOT_TMP_DIR"] = prootTmpDir(c).absolutePath
         pb.environment()["HOME"] = "/root"; pb.environment()["USER"] = "root"; pb.environment()["LOGNAME"] = "root"; pb.environment()["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
         pb.environment()["TMPDIR"] = "/tmp"
         pb.environment()["HOSTNAME"] = "railhost"
         pb.environment()["PYTHONUNBUFFERED"] = "1"
-        pb.environment().putAll(env)
         pb.redirectErrorStream(true)
         return pb.start()
     }
