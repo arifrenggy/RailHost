@@ -29,6 +29,15 @@ void main() {
     }
     expect(templateScaffoldScript('laravel', 'laravel'),
         contains('composer create-project'));
+    // Regression (Redroid run 50973355076): fresh Ubuntu has no curl,
+    // so downloading Composer died with "curl: not found". The
+    // scaffold must install its prerequisites before using them.
+    final laravel = templateScaffoldScript('laravel', 'laravel');
+    expect(laravel, contains('Installing Laravel prerequisites'));
+    expect(laravel, contains('curl ca-certificates unzip git'));
+    expect(laravel.indexOf('Installing Laravel prerequisites'),
+        lessThan(laravel.indexOf('getcomposer.org')));
+    expect(laravel, contains('Installing Composer...'));
     expect(templateScaffoldScript('django', 'django'),
         contains('django-admin startproject'));
     expect(templateScaffoldScript('express', 'express'),

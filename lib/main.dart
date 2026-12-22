@@ -1939,7 +1939,7 @@ wait \$PID
           }
         : switch (svc.kind) {
             'PHP' || 'WordPress' => ('php',
-                'php-cli php-mbstring php-xml php-curl php-zip php-mysql php-sqlite3 php-gd php-intl php-bcmath'),
+                'php-cli php-mbstring php-xml php-curl php-zip php-mysql php-sqlite3 php-gd php-intl php-bcmath curl ca-certificates unzip git'),
             'Node.js' => ('node', 'nodejs npm'),
             'Python' || 'Static' => ('python3', 'python3 python3-venv python3-pip'),
             _ => ('', ''),
@@ -3192,7 +3192,16 @@ String templateScaffoldScript(String templateId, String serviceName) {
     'laravel' => r'''
 if [ ! -f artisan ]; then
   echo "Creating Laravel project with Composer (first deploy can take a few minutes)..."
-  command -v composer >/dev/null 2>&1 || { curl -fsSL -o /usr/local/bin/composer https://getcomposer.org/composer-stable.phar && chmod +x /usr/local/bin/composer; }
+  # Fresh Ubuntu Base has neither curl nor Composer: the scaffold
+  # used to die here with "curl: not found" / "composer: not found"
+  # (proven in Redroid, run 50973355076). Install prerequisites
+  # first, the same way deploy installs the PHP runtime itself.
+  if ! command -v curl >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
+    echo "Installing Laravel prerequisites (curl, ca-certificates, unzip, git)..."
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Sandbox::User=root update && apt-get -o APT::Sandbox::User=root install -y --no-install-recommends curl ca-certificates unzip git
+  fi
+  command -v composer >/dev/null 2>&1 || { echo "Installing Composer..."; curl -fsSL -o /usr/local/bin/composer https://getcomposer.org/composer-stable.phar && chmod +x /usr/local/bin/composer; }
   rm -rf /root/apps/.railhost-laravel-tmp
   composer create-project --no-interaction --prefer-dist laravel/laravel /root/apps/.railhost-laravel-tmp
   cp -a /root/apps/.railhost-laravel-tmp/. ./
