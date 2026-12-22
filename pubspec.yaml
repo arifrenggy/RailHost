@@ -1,7 +1,7 @@
 name: railhost
 description: A Linux server on your Android phone.
 publish_to: "none"
-version: 0.1.1+51
+version: 0.1.2+52
 environment:
   sdk: ">=3.3.0 <4.0.0"
 dependencies:

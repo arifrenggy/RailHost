@@ -26,7 +26,7 @@ account are required to get started.
 > result with a link.
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-0.1.1-111111?style=for-the-badge" alt="Version 0.1.1" />
+  <img src="https://img.shields.io/badge/Version-0.1.2-111111?style=for-the-badge" alt="Version 0.1.2" />
   <img src="https://img.shields.io/badge/Android-ARM64-111111?style=for-the-badge&logo=android&logoColor=white" alt="Android ARM64" />
   <img src="https://img.shields.io/badge/Flutter-Dart-111111?style=for-the-badge&logo=flutter&logoColor=white" alt="Flutter and Dart" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-111111?style=for-the-badge" alt="GPLv3 license" /></a>
