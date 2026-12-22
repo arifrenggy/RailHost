@@ -1023,6 +1023,7 @@ class Store extends ChangeNotifier {
     }
   }
   bool get installed => info['installed'] == true;
+  bool get baseReady => info['baseReady'] == true;
   String get lanIp => (info['lanIp'] ?? '127.0.0.1').toString();
   // New projects and databases get a random high port instead of the
   // usual 3000/8080/3306/5432, so two services (or another app already
@@ -2904,9 +2905,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       const UsagePage(),
       const SettingsPage(),
     ];
-    if (!store.installed) {
-      // Ubuntu is the core engine: nothing else works without it, so the
-      // install screen comes before the dashboard on first open.
+    if (!store.installed || !store.baseReady) {
+      // Ubuntu plus base packages (fish, curl, nano, git) are the core
+      // engine: the setup screen comes before the dashboard until both
+      // are ready. Existing installs heal here without re-download.
       return Scaffold(body: SafeArea(child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -3013,17 +3015,21 @@ class _SetupCardState extends State<SetupCard> {
   Widget build(BuildContext context) => RailCard(child: Column(
         crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Set up Ubuntu on this phone', style: TextStyle(fontWeight: FontWeight.w600)),
-          const Text('RailHost runs Ubuntu 24.04 ARM64 via PRoot, no root. One download, about 30 MB, checksum verified.',
-              style: TextStyle(color: muted, fontSize: 13)),
+          Text(store.installed
+              ? 'Ubuntu is installed, but base packages (fish, curl, nano, git) are missing. Install them once; Ubuntu is not downloaded again.'
+              : 'RailHost runs Ubuntu 24.04 ARM64 via PRoot, no root. One download, about 30 MB, checksum verified, then base packages (fish, curl, nano, git) install automatically.',
+              style: const TextStyle(color: muted, fontSize: 13)),
           Text('${store.info['proot'] ?? ''}', style: const TextStyle(color: muted, fontSize: 12, fontFamily: 'monospace')),
           if (status.isNotEmpty) Text(status, style: const TextStyle(color: blue, fontSize: 13)),
           const SizedBox(height: 8),
-          SignalButton(busy ? 'Installing…' : 'Install Ubuntu', icon: Icons.download, onTap: busy ? null : () async {
-            setState(() { busy = true; status = 'Downloading Ubuntu (about 30 MB)…'; });
+          SignalButton(busy ? 'Installing…' : store.installed ? 'Install base packages' : 'Install Ubuntu', icon: Icons.download, onTap: busy ? null : () async {
+            setState(() { busy = true; status = store.installed
+                ? 'Installing base packages (fish, curl, nano, git)…'
+                : 'Downloading Ubuntu (about 30 MB), then base packages…'; });
             try {
-              await engine.invokeMethod('install');
+              await engine.invokeMethod(store.installed ? 'installBase' : 'install');
               await store.refreshInfo();
-              status = 'Ubuntu installed. Create a service to deploy.';
+              status = 'Ubuntu ready with fish, curl, nano and git. Create a service to deploy.';
             } catch (e) { status = 'Failed: $e'; }
             if (mounted) setState(() => busy = false);
             store.save();

@@ -57,4 +57,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(font, 26);
   });
+
+  test('fish default shell, base packages, full-path prompt', () {
+    final kotlin = File(
+            'android/app/src/main/kotlin/com/railhost/arifrenggy/MainActivity.kt')
+        .readAsStringSync();
+    expect(kotlin, contains('ensureBasePackages'));
+    expect(kotlin, contains('fish nano curl wget'));
+    expect(kotlin, contains('fish_prompt'));
+    expect(kotlin, contains('root@railhost'));
+    expect(kotlin, contains('/usr/bin/fish'));
+    final dart = File('lib/main.dart').readAsStringSync();
+    expect(dart, contains('installBase'));
+    expect(dart, contains('baseReady'));
+  });
 }

@@ -263,6 +263,7 @@ MethodChannel(messenger, "railhost/engine")
                 when (call.method) {
                     "info" -> ui { result.success(mapOf(
                         "installed" to Engine.installed(ctx),
+                        "baseReady" to Engine.basePackagesReady(ctx),
                         "proot" to Engine.prootOk(ctx),
                         "lanIp" to Engine.lanIp(),
                         "memTotal" to Engine.memInfo().first,
@@ -282,6 +283,13 @@ MethodChannel(messenger, "railhost/engine")
                         val r = Engine.installUbuntu(ctx) { }
                         if (r.isSuccess) ui { result.success("Ubuntu installed") }
                         else ui { result.error("install", r.exceptionOrNull()?.message, null) }
+                    }
+                    "installBase" -> {
+                        val ok = Engine.ensureBasePackages(ctx, "base-packages")
+                        if (ok) ui { result.success("Base packages installed") }
+                        else ui { result.error("installBase",
+                            "Base packages failed to install. Check the " +
+                            "connection and tap Install base packages again.", null) }
                     }
                     "exec" -> {
                         val cmd = call.argument<String>("command") ?: ""
@@ -684,7 +692,36 @@ object Engine {
         File(c.filesDir, "rootfs-repair-v2").delete()
         prepareRootfs(c)
         archive.delete()
+        onProgress("Installing base packages (fish, curl, nano, git…)…")
+        check(ensureBasePackages(c, "base-packages")) {
+            "Ubuntu downloaded, but base packages (fish, curl, nano, " +
+            "git) failed to install. Check the connection and tap " +
+            "Install base packages to retry; Ubuntu is not re-downloaded."
+        }
         onProgress("Ubuntu installed")
+    }
+
+    // Base tools every RailHost Ubuntu must have from the first
+    // install: fish (default shell), curl/wget, nano, git, archives,
+    // procps/iproute2, gnupg. build-essential is deliberately left
+    // out (size/time on a phone); project preparation installs it
+    // only when a native build actually needs it.
+    val BASE_PACKAGES = "fish nano curl wget ca-certificates git unzip zip procps iproute2 gnupg"
+    fun basePackagesReady(c: Context): Boolean {
+        if (!installed(c)) return false
+        val root = rootfs(c)
+        return listOf("usr/bin/fish", "usr/bin/curl", "usr/bin/nano",
+            "usr/bin/git", "usr/bin/wget", "usr/bin/unzip")
+            .all { File(root, it).exists() }
+    }
+    fun ensureBasePackages(c: Context, id: String): Boolean {
+        if (basePackagesReady(c)) return true
+        appendLog(id, "Installing base packages: $BASE_PACKAGES…")
+        val ok = aptInstall(c, id, BASE_PACKAGES)
+        if (ok) prepareRootfs(c)
+        appendLog(id, if (ok) "Base packages installed."
+            else "Base packages failed to install.")
+        return ok && basePackagesReady(c)
     }
 
     private fun extractTarGz(archive: File, dest: File) {
@@ -877,6 +914,35 @@ object Engine {
                     else "\n[ -f ~/.bashrc ] && . ~/.bashrc\n")
                 profile.setReadable(true, false); profile.setWritable(true, false)
             }
+        }
+        // Fish is the default Terminal/Console shell. Its prompt
+        // always shows the full path, including / at the root, with
+        // a consistent root@railhost identity. Managed file, so
+        // existing installs heal on update without re-download.
+        runCatching {
+            File(root, "etc/hostname").writeText("railhost\n")
+            val fishDir = File(root, "root/.config/fish")
+            fishDir.mkdirs()
+            File(fishDir, "config.fish").writeText("""
+                # Managed by RailHost. User additions belong in
+                # ~/.config/fish/conf.d/ so updates keep them.
+                set -g fish_greeting
+                set -gx TERM xterm-256color
+                set -gx COLORTERM truecolor
+                function fish_prompt
+                    set_color --bold green
+                    printf 'root@railhost'
+                    set_color normal
+                    printf ':'
+                    set_color --bold blue
+                    printf '%s' (pwd)
+                    set_color normal
+                    printf '# '
+                end
+                alias ll='ls -alF --color=auto'
+                alias la='ls -A --color=auto'
+                alias l='ls -CF --color=auto'
+            """.trimIndent() + "\n")
         }
         repairExistingRootfs(c, root)
     }
@@ -2490,7 +2556,11 @@ class RailHostTerminalView(
         Engine.prepareRootfs(activity)
         val proot = File(Engine.nativeDir(activity), "libproot.so").absolutePath
         val root = Engine.rootfs(activity).absolutePath
-        val shell = if (File(root, "bin/bash").exists()) "/bin/bash" else "/bin/sh"
+        val shell = when {
+            File(root, "usr/bin/fish").exists() -> "/usr/bin/fish"
+            File(root, "bin/bash").exists() -> "/bin/bash"
+            else -> "/bin/sh"
+        }
         val argv = arrayOf(proot, "--link2symlink", "--kill-on-exit",
             "-r", root, "-0", "-b", "/dev", "-b", "/proc", "-b", "/sys",
             "-b", "${File(activity.filesDir, "tmp").absolutePath}:/tmp",
