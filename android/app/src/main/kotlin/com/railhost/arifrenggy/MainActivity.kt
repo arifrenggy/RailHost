@@ -1241,11 +1241,32 @@ object Engine {
                 echo "${d}pm dependencies already installed."
               fi
               if [ "${d}has_build" = 1 ]; then
-                if [ -f dist/index.html ] || [ -f public/build/manifest.json ] || [ -f .next/BUILD_ID ] || [ -f .output/server/index.mjs ] || [ -f build/index.html ]; then
-                  echo "Build output already exists. Skipping build."
-                else
-                  echo "Build output missing. Running ${d}pm run build..."
+                # Rebuild when output is missing OR any source,
+                # lockfile, or build config is newer than the last
+                # successful build marker. Skipping on output
+                # existence alone served stale builds after edits.
+                needs_build=0
+                if [ ! -f .railhost-build-ok ]; then needs_build=1; fi
+                if [ ! -f dist/index.html ] && [ ! -f public/build/manifest.json ] && [ ! -f .next/BUILD_ID ] && [ ! -f .output/server/index.mjs ] && [ ! -f build/index.html ]; then
+                  needs_build=1
+                fi
+                if [ "${d}needs_build" = 0 ]; then
+                  for f in package.json package-lock.json yarn.lock pnpm-lock.yaml vite.config.js vite.config.ts webpack.config.js next.config.js next.config.mjs tsconfig.json; do
+                    if [ -f "${d}f" ] && [ "${d}f" -nt .railhost-build-ok ]; then needs_build=1; fi
+                  done
+                  for dir in src app pages components public resources; do
+                    if [ -d "${d}dir" ] && [ -n "${d}(find "${d}dir" -type f -newer .railhost-build-ok -print -quit 2>/dev/null)" ]; then
+                      needs_build=1
+                    fi
+                  done
+                fi
+                if [ "${d}needs_build" = 1 ]; then
+                  echo "Source or config changed since last build. Running ${d}pm run build..."
+                  rm -f .railhost-build-ok
                   "${d}pm" run build
+                  touch .railhost-build-ok
+                else
+                  echo "Build output is newer than source. Skipping build."
                 fi
               fi
             fi

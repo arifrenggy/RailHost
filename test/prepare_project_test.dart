@@ -77,4 +77,13 @@ void main() {
     expect(kotlin, contains('File(dir, "package.json").exists()'));
     expect(kotlin, contains('!ensureNode(c, id)'));
   });
+
+  test('stale build is rebuilt when source is newer', () {
+    final kotlin = File(
+            'android/app/src/main/kotlin/com/railhost/arifrenggy/MainActivity.kt')
+        .readAsStringSync();
+    expect(kotlin, contains('.railhost-build-ok'));
+    expect(kotlin, contains('-newer .railhost-build-ok'));
+    expect(kotlin, isNot(contains('Build output already exists. Skipping build.')));
+  });
 }
