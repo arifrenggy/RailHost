@@ -547,6 +547,7 @@ class Store extends ChangeNotifier {
       }
       if (proxyChanged || migrating) await save();
     }
+    await validateTunnelStatus();
     await refreshInfo();
     if (migrating && installed) {
       // Remove every stale .railhost.local entry the removed local
@@ -565,6 +566,34 @@ class Store extends ChangeNotifier {
     migrating = false;
     initializing = false;
     notifyListeners();
+  }
+  // Persisted tunnelUrl/customTunnelRunning can outlive the tunnel
+  // process itself (reboot, APK kill). On load, keep the status only
+  // when a tunnel process is actually running; otherwise clear it so
+  // the UI never shows a dead public URL as open.
+  Future<void> validateTunnelStatus() async {
+    for (final svc in services) {
+      if (svc.tunnelUrl.isNotEmpty) {
+        var alive = false;
+        for (final provider in tunnelChoices.keys) {
+          try {
+            alive = alive || await engine.invokeMethod('running', {
+                  'id': 'tunnel-${svc.id}-$provider',
+                  'name': 'tunnel-${svc.name}', 'port': 0}) == true;
+          } catch (_) {}
+        }
+        if (!alive) svc.tunnelUrl = '';
+      }
+      if (svc.customTunnelRunning) {
+        var alive = false;
+        try {
+          alive = await engine.invokeMethod('running', {
+                'id': 'custom-${svc.id}',
+                'name': 'custom-${svc.name}', 'port': 0}) == true;
+        } catch (_) {}
+        if (!alive) svc.customTunnelRunning = false;
+      }
+    }
   }
   Future<void> save() async {
     final p = await SharedPreferences.getInstance();

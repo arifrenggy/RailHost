@@ -749,4 +749,10 @@ void main() {
     expect(kotlin, contains('tunnel-$id-cloudflare'));
     expect(kotlin, contains('custom-$id'));
   });
+
+  test('tunnel status is validated on load, dead tunnels cleared', () {
+    final dart = File('lib/main.dart').readAsStringSync();
+    expect(dart, contains('validateTunnelStatus'));
+    expect(dart, contains('await validateTunnelStatus();'));
+  });
 }
