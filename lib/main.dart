@@ -2713,6 +2713,7 @@ class SignalButton extends StatelessWidget {
         onPressed: onTap, icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 16),
         label: Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
         style: FilledButton.styleFrom(backgroundColor: signal,
+            minimumSize: const Size(48, 48),
             foregroundColor: const Color(0xFF171207),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4))));
@@ -2723,7 +2724,9 @@ class GhostButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => OutlinedButton(
         onPressed: onTap,
-        style: OutlinedButton.styleFrom(side: BorderSide(color: color ?? line),
+        style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            side: BorderSide(color: color ?? line),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4))),
         child: Text(text, style: TextStyle(color: color ?? const Color(0xFFF2EEE6), fontSize: 13)));
 }
@@ -3043,12 +3046,25 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           border: Border(top: BorderSide(color: line))),
       child: Row(children: [
         for (var i = 0; i < items.length; i++)
-          Expanded(child: InkWell(onTap: () => go(i),
-            child: Container(padding: const EdgeInsets.only(top: 7, bottom: 10),
-              decoration: BoxDecoration(border: Border(top: BorderSide(
-                  color: page == i ? signal : Colors.transparent, width: 3))),
-              child: Icon(items[i], size: 21,
-                  color: page == i ? signal : muted)))),
+          Expanded(child: Semantics(
+            button: true,
+            selected: page == i,
+            label: pageNames[i],
+            child: InkWell(onTap: () => go(i),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 56),
+                padding: const EdgeInsets.only(top: 7, bottom: 6),
+                decoration: BoxDecoration(border: Border(top: BorderSide(
+                    color: page == i ? signal : Colors.transparent,
+                    width: 3))),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(items[i], size: 21,
+                      color: page == i ? signal : muted),
+                  Text(pageNames[i],
+                      style: TextStyle(fontSize: 9,
+                          color: page == i ? signal : muted),
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ]))))),
       ]),
     );
   }
@@ -3329,7 +3345,7 @@ class _CanvasPageState extends State<CanvasPage> {
             Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: line)),
-                child: Text('${store.projectName} · ${store.environment} ▾', style: const TextStyle(fontSize: 13))),
+                child: Text('${store.projectName} · ${store.environment}', style: const TextStyle(fontSize: 13))),
             const Spacer(),
             GhostButton('Activity', onTap: () => widget.go(5)),
             const SizedBox(width: 8),
@@ -4257,15 +4273,25 @@ class UsagePage extends StatelessWidget {
             total > 0 ? (total - avail) / total : 0),
         usageRow('Services online', '$online / ${store.services.length}',
             store.services.isEmpty ? 0 : online / store.services.length),
-        usageRow('Deployments', '${store.deployments.length}', 0.2),
+        usageRow('Deployments', '${store.deployments.length}',
+            (store.deployments.length / 100).clamp(0, 1).toDouble()),
       ])),
       RailCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Top services', style: TextStyle(fontWeight: FontWeight.w600)),
         if (store.services.isEmpty)
           const Text('No services yet.', style: TextStyle(color: muted, fontSize: 13)),
-        for (final s in store.services)
+        for (final s in [...store.services]..sort((a, b) =>
+            (store.proxyBytes(b)[0] + store.proxyBytes(b)[1])
+                .compareTo(store.proxyBytes(a)[0] + store.proxyBytes(a)[1])))
           Padding(padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(children: [Text(s.name), const Spacer(), StatusDot(store.running[s.id] == true)])),
+              child: Row(children: [
+                Expanded(child: Text(s.name)),
+                Text(fmtBytes(store.proxyBytes(s)[0] + store.proxyBytes(s)[1]),
+                    style: const TextStyle(color: muted, fontSize: 12,
+                        fontFamily: 'monospace')),
+                const SizedBox(width: 8),
+                StatusDot(store.running[s.id] == true),
+              ])),
       ])),
     ]);
   }
@@ -4441,7 +4467,11 @@ class _ObservabilityPageState extends State<ObservabilityPage> {
       ]),
       const SizedBox(height: 12),
       if (chip == 'Metrics') ...[
-        Text(paused ? 'Paused' : '● Live · updates every 2 seconds',
+        Text(paused
+            ? 'Paused'
+            : '● Live · chart shows the last ${_hist(cpuHist).length} samples '
+                '(about ${_hist(cpuHist).length * 2} seconds); '
+                'the range above filters logs, deployments and activity',
             style: TextStyle(color: paused ? muted : green, fontSize: 12)),
         const SizedBox(height: 6),
         _chart(store.info['cpuSource'] == 'phone'
@@ -4503,7 +4533,8 @@ class _ObservabilityPageState extends State<ObservabilityPage> {
           const SizedBox(height: 8),
           usageRow('Services online', '$online / ${store.services.length}',
               store.services.isEmpty ? 0 : online / store.services.length),
-          usageRow('Deployments in range', '${deps.length}', deps.isEmpty ? 0 : 0.5),
+          usageRow('Deployments in range', '${deps.length}',
+              store.deployments.isEmpty ? 0 : deps.length / store.deployments.length),
           usageRow('Failed in range', '$failed', deps.isEmpty ? 0 : failed / deps.length),
         ])),
       if (blocks.contains('Deployments'))
@@ -5091,7 +5122,26 @@ class _VariablesTabState extends State<VariablesTab> {
                 icon: Icon(reveal.contains(e.key) ? Icons.visibility_off : Icons.visibility,
                     color: muted, size: 18)),
             IconButton(tooltip: 'Hapus / Delete',
-                onPressed: () { svc.vars.remove(e.key); persistVars(); },
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                            backgroundColor: panel,
+                            title: Text('Delete ${e.key}?'),
+                            content: const Text(
+                                'The variable is removed from this '
+                                'service and .env on save.'),
+                            actions: [
+                              GhostButton('Cancel',
+                                  onTap: () => Navigator.pop(ctx, false)),
+                              SignalButton('Delete',
+                                  onTap: () => Navigator.pop(ctx, true)),
+                            ]));
+                  if (ok == true) {
+                    svc.vars.remove(e.key);
+                    persistVars();
+                  }
+                },
                 icon: const Icon(Icons.delete, color: red, size: 18)),
           ])),
       if (raw) ...[
@@ -5443,7 +5493,7 @@ class MetricsTab extends StatefulWidget {
   @override State<MetricsTab> createState() => _MetricsTabState();
 }
 class _MetricsTabState extends State<MetricsTab> {
-  String range = '15m'; bool paused = false;
+  bool paused = false;
   final cpuHist = <double>[], memHist = <double>[], netHist = <double>[];
   List<num> lastProxy = [0, 0];
   DateTime? lastAt;
@@ -5501,15 +5551,10 @@ class _MetricsTabState extends State<MetricsTab> {
   @override
   Widget build(BuildContext context) => Column(children: [
         Row(children: [
-          for (final r in ['15m', '1h', '6h', 'All'])
-            InkWell(onTap: () => setState(() => range = r),
-              child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                      color: range == r ? const Color(0xFF2E2A1E) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(6)),
-                  child: Text(r, style: TextStyle(
-                      color: range == r ? Colors.white : muted, fontSize: 12)))),
-          const Spacer(),
+          Expanded(child: Text(
+              'Live · last ${cpuHist.length} samples, about '
+              '${cpuHist.length * 2} seconds',
+              style: const TextStyle(color: muted, fontSize: 12))),
           GhostButton(paused ? 'Resume live' : 'Pause live',
               onTap: () => setState(() => paused = !paused)),
         ]),
@@ -5812,11 +5857,27 @@ class _ExplorerTabState extends State<ExplorerTab> {
     try {
       final content = await engine.invokeMethod('readFile',
           {'service': widget.svc.name, 'path': path}) ?? '';
+      final text = content.toString();
+      if (text.contains('\u0000') || text.length > 512 * 1024) {
+        if (mounted) {
+          setState(() => status =
+              '$path looks binary or is larger than 512 KB; '
+              'not opened as text so it cannot be corrupted.');
+        }
+        return;
+      }
       if (!mounted) return;
-      await Navigator.push(context, MaterialPageRoute(
-          builder: (_) => EditorPage(svc: widget.svc, path: path,
-              initial: content.toString())));
-      if (mounted) setState(() => status = 'Saved $path. Redeploy or Restart to apply.');
+      final result = await Navigator.push<String>(context,
+          MaterialPageRoute(
+              builder: (_) => EditorPage(svc: widget.svc, path: path,
+                  initial: text)));
+      if (mounted) {
+        setState(() => status = switch (result) {
+          'saved' => 'Saved $path. Redeploy or Restart to apply.',
+          'discarded' => 'Discarded changes to $path.',
+          _ => 'Closed $path without changes.',
+        });
+      }
     } catch (e) { setState(() => status = 'Cannot open $path: $e'); }
   }
   Future<void> refresh() async { cache.clear(); expanded.clear(); expanded.add(''); await loadDir(''); }
@@ -5983,7 +6044,7 @@ class _EditorPageState extends State<EditorPage> {
     }
   }
   Future<void> back() async {
-    if (!dirty) { Navigator.pop(context); return; }
+    if (!dirty) { Navigator.pop(context, 'unchanged'); return; }
     final choice = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
       backgroundColor: panel, title: const Text('Unsaved changes'),
       content: Text('${widget.path} has unsaved changes.'),
@@ -5992,8 +6053,8 @@ class _EditorPageState extends State<EditorPage> {
         GhostButton('Discard', onTap: () => Navigator.pop(ctx, 'discard')),
         SignalButton('Save', onTap: () => Navigator.pop(ctx, 'save')),
       ]));
-    if (choice == 'discard' && mounted) Navigator.pop(context);
-    if (choice == 'save' && await save() && mounted) Navigator.pop(context);
+    if (choice == 'discard' && mounted) Navigator.pop(context, 'discarded');
+    if (choice == 'save' && await save() && mounted) Navigator.pop(context, 'saved');
   }
   @override
   Widget build(BuildContext context) => PopScope(canPop: false,
@@ -7006,7 +7067,25 @@ void showProjectSettings(BuildContext context) {
                         maxLines: 1, overflow: TextOverflow.ellipsis)),
                     IconButton(tooltip: 'Delete',
                         icon: const Icon(Icons.delete_outline, color: red, size: 19),
-                        onPressed: () {
+                        onPressed: () async {
+                          final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                    backgroundColor: panel,
+                                    title: Text('Delete shared ${e.key}?'),
+                                    content: const Text(
+                                        'Every service in this project '
+                                        'loses this variable on its next '
+                                        'deploy.'),
+                                    actions: [
+                                      GhostButton('Cancel',
+                                          onTap: () =>
+                                              Navigator.pop(ctx, false)),
+                                      SignalButton('Delete',
+                                          onTap: () =>
+                                              Navigator.pop(ctx, true)),
+                                    ]));
+                          if (ok != true) return;
                           store.sharedVars.remove(e.key);
                           store.log('Shared variable ${e.key} deleted');
                           store.save();
