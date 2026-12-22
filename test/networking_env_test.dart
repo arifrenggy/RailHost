@@ -739,9 +739,9 @@ void main() {
   test('stop, delete, rename and port change close every tunnel', () {
     final dart = File('lib/main.dart').readAsStringSync();
     expect(dart, contains('Future<void> stopExposure(Svc svc)'));
-    // Four call sites plus the definition.
+    // Four call sites: stop, delete, rename, port change.
     expect('stopExposure(svc)'.allMatches(dart).length,
-        greaterThanOrEqualTo(5));
+        greaterThanOrEqualTo(4));
     final kotlin = File(
             'android/app/src/main/kotlin/com/railhost/arifrenggy/MainActivity.kt')
         .readAsStringSync();
