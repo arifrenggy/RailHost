@@ -2059,7 +2059,7 @@ object Engine {
                 "rc=\$?; rm -f /tmp/railhost-db.sql; exit \$rc"
         }
         val env = mapOf("DB_SQL_B64" to sqlB64, "MYSQL_PWD" to password,
-            "PGPASSWORD" to password)
+            "PGPASSWORD" to password, "REDISCLI_AUTH" to password)
         return runCatching {
             val proc = shell(c, cmd, env)
             val out = StringBuilder()

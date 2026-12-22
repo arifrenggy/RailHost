@@ -35,7 +35,8 @@ void main() {
     expect(db.command, contains('--innodb-buffer-pool-size=32M'));
     expect(db.command, contains('--skip-name-resolve'));
     // App user on every host form, never root over TCP.
-    expect(db.command, contains("'railhost'@'%'"));
+    expect(db.command, isNot(contains("'railhost'@'%'")));
+    expect(db.command, contains('--bind-address=127.0.0.1'));
     expect(db.command, contains("'railhost'@'localhost'"));
     expect(db.command, contains("'railhost'@'127.0.0.1'"));
     expect(db.command, contains('GRANT ALL PRIVILEGES'));
@@ -102,5 +103,22 @@ void main() {
     store.normalizeDatabase(oldRoot, refreshVars: true);
     expect(oldRoot.dbUser, 'railhost');
     expect(oldRoot.vars['MYSQLUSER'], 'railhost');
+  });
+
+  test('Redis requires password and databases bind loopback only', () {
+    final redis = store.createDatabase('redis');
+    expect(redis.dbPassword, isNotEmpty);
+    expect(redis.vars['REDISPASSWORD'], redis.dbPassword);
+    expect(redis.vars['REDIS_URL'], contains(Uri.encodeComponent(redis.dbPassword)));
+    expect(redis.vars['REDIS_URL'], contains('@127.0.0.1:'));
+    expect(redis.command, contains('--bind 127.0.0.1'));
+    expect(redis.command, contains('--protected-mode yes'));
+    expect(redis.command, contains('--requirepass'));
+    expect(redis.command, isNot(contains(redis.dbPassword)));
+    expect(redis.command, isNot(contains('0.0.0.0')));
+    final pg = store.createDatabase('postgresql');
+    expect(pg.command, contains('-h 127.0.0.1'));
+    expect(pg.command, isNot(contains('-h 0.0.0.0')));
+    expect(pg.vars['DATABASE_PUBLIC_URL'], contains('@127.0.0.1:'));
   });
 }

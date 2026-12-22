@@ -933,9 +933,16 @@ class Store extends ChangeNotifier {
       t.dbUser = 'railhost';
       refreshVars = true; // stale MYSQLUSER=root must not survive repair
     } else if (t.dbUser.isEmpty) {
-      t.dbUser = switch (t.engine) { 'postgresql' => 'postgres', 'sqlite' => '', _ => 'railhost' };
+      t.dbUser = switch (t.engine) { 'postgresql' => 'postgres', 'sqlite' => '', 'redis' => 'default', _ => 'railhost' };
     }
     if (t.dbPassword.isEmpty && t.engine != 'sqlite') t.dbPassword = randomDbPassword();
+    // Redis used to run open on the LAN with no password in its URL.
+    // Refresh its connection variables so existing services pick up
+    // the mandatory password on next deploy instead of a stale URL.
+    if (t.engine == 'redis' &&
+        !(t.vars['REDIS_URL'] ?? '').contains(Uri.encodeComponent(t.dbPassword))) {
+      refreshVars = true;
+    }
     if (t.port == 0 && t.engine != 'sqlite') {
       t.port = randomFreePort(exclude: t);
     }
@@ -951,7 +958,7 @@ class Store extends ChangeNotifier {
     return switch (t.dbEngine) {
       'mariadb' => 'mysql://$auth@$host:${t.port}/${t.dbName}',
       'postgresql' => 'postgresql://$auth@$host:${t.port}/${t.dbName}',
-      'redis' => 'redis://$host:${t.port}',
+      'redis' => 'redis://$auth@$host:${t.port}',
       _ => 'sqlite:///root/data/${t.name}/${t.dbName}.db',
     };
   }
@@ -968,7 +975,7 @@ class Store extends ChangeNotifier {
           },
         'postgresql' => {
             'DATABASE_URL': dbUrl(t),
-            'DATABASE_PUBLIC_URL': dbUrl(t, host: lanIp),
+            'DATABASE_PUBLIC_URL': dbUrl(t),
             'PGHOST': '127.0.0.1',
             'PGPORT': '${t.port}',
             'PGUSER': t.dbUser,
@@ -983,6 +990,8 @@ class Store extends ChangeNotifier {
             'REDIS_URL': dbUrl(t),
             'REDISHOST': '127.0.0.1',
             'REDISPORT': '${t.port}',
+            'REDISUSER': t.dbUser,
+            'REDISPASSWORD': t.dbPassword,
           },
         _ => {
             'DATABASE_URL': dbUrl(t),
@@ -1051,7 +1060,7 @@ if ! privilege_tables_ok; then
   fi
 fi
 echo "Starting MariaDB ($name) on port \$PORT..."
-mariadbd --user=root --basedir=/usr --datadir="\$DATADIR" --tmpdir=/tmp --bind-address=0.0.0.0 --port=\$PORT --socket=/run/mysqld/$name.sock --pid-file=/run/mysqld/$name.pid --skip-name-resolve --innodb-buffer-pool-size=32M --innodb-use-native-aio=OFF --key-buffer-size=8M --table-open-cache=64 --max-connections=20 --thread-cache-size=4 --tmp-table-size=8M --max-heap-table-size=8M --sort-buffer-size=256K --read-buffer-size=256K --performance-schema=OFF &
+mariadbd --user=root --basedir=/usr --datadir="\$DATADIR" --tmpdir=/tmp --bind-address=127.0.0.1 --port=\$PORT --socket=/run/mysqld/$name.sock --pid-file=/run/mysqld/$name.pid --skip-name-resolve --innodb-buffer-pool-size=32M --innodb-use-native-aio=OFF --key-buffer-size=8M --table-open-cache=64 --max-connections=20 --thread-cache-size=4 --tmp-table-size=8M --max-heap-table-size=8M --sort-buffer-size=256K --read-buffer-size=256K --performance-schema=OFF &
 PID=\$!
 trap 'kill \$PID 2>/dev/null' TERM INT
 for i in \$(seq 1 90); do
@@ -1060,7 +1069,7 @@ for i in \$(seq 1 90); do
   kill -0 \$PID 2>/dev/null || { echo "MariaDB exited during startup"; exit 1; }
   sleep 1
 done
-SQL="CREATE DATABASE IF NOT EXISTS \\\`${t.dbName}\\\`; CREATE USER IF NOT EXISTS '${t.dbUser}'@'%' IDENTIFIED BY '$pass'; ALTER USER '${t.dbUser}'@'%' IDENTIFIED BY '$pass'; CREATE USER IF NOT EXISTS '${t.dbUser}'@'localhost' IDENTIFIED BY '$pass'; ALTER USER '${t.dbUser}'@'localhost' IDENTIFIED BY '$pass'; CREATE USER IF NOT EXISTS '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '$pass'; ALTER USER '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '$pass'; ALTER USER 'root'@'localhost' IDENTIFIED BY '$pass'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'%'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'localhost'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'127.0.0.1'; FLUSH PRIVILEGES;"
+SQL="CREATE DATABASE IF NOT EXISTS \\\`${t.dbName}\\\`; CREATE USER IF NOT EXISTS '${t.dbUser}'@'localhost' IDENTIFIED BY '$pass'; ALTER USER '${t.dbUser}'@'localhost' IDENTIFIED BY '$pass'; CREATE USER IF NOT EXISTS '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '$pass'; ALTER USER '${t.dbUser}'@'127.0.0.1' IDENTIFIED BY '$pass'; ALTER USER 'root'@'localhost' IDENTIFIED BY '$pass'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'localhost'; GRANT ALL PRIVILEGES ON \\\`${t.dbName}\\\`.* TO '${t.dbUser}'@'127.0.0.1'; FLUSH PRIVILEGES;"
 \$CLIENT --socket=/run/mysqld/$name.sock -uroot -e "\$SQL" 2>/dev/null || MYSQL_PWD='$pass' \$CLIENT --socket=/run/mysqld/$name.sock -uroot -e "\$SQL" || { echo "MariaDB setup failed"; kill \$PID 2>/dev/null; exit 1; }
 echo "MariaDB ready: database ${t.dbName}, user ${t.dbUser}, port \$PORT"
 wait \$PID
@@ -1081,7 +1090,7 @@ if [ ! -s /root/data/$name/postgres/PG_VERSION ]; then
   rm -f /tmp/pgpass-$name
 fi
 echo "Starting PostgreSQL ($name) on port \$PORT..."
-run_pg postgres -D /root/data/$name/postgres -p \$PORT -h 0.0.0.0 -k /run/postgresql &
+run_pg postgres -D /root/data/$name/postgres -p \$PORT -h 127.0.0.1 -k /run/postgresql &
 PID=\$!
 trap 'kill \$PID 2>/dev/null' TERM INT
 for i in \$(seq 1 90); do
@@ -1095,7 +1104,7 @@ psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p \$PORT -U ${t.dbUser} -d postgres -c 
 echo "PostgreSQL ready: database ${t.dbName}, user ${t.dbUser}, port \$PORT"
 wait \$PID
 """,
-      'redis' => 'mkdir -p /root/data/$name && redis-server --bind 0.0.0.0 --port \$PORT --protected-mode no --dir /root/data/$name --dbfilename dump.rdb',
+      'redis' => 'mkdir -p /root/data/$name && echo "Redis ready: 127.0.0.1:\$PORT (password required)" && exec redis-server --bind 127.0.0.1 --port \$PORT --protected-mode yes --requirepass "\$REDISPASSWORD" --dir /root/data/$name --dbfilename dump.rdb',
       _ => 'mkdir -p /root/data/$name && sqlite3 /root/data/$name/${t.dbName}.db "PRAGMA journal_mode=WAL;" && echo "SQLite ready: /root/data/$name/${t.dbName}.db" && sleep infinity',
     };
   }
@@ -1125,12 +1134,12 @@ wait \$PID
       if (t.isDatabase) normalizeDatabase(t);
       return switch (m.group(2)) {
         'DATABASE_URL' || 'MYSQL_URL' || 'REDIS_URL' => dbUrl(t),
-        'DATABASE_PUBLIC_URL' => dbUrl(t, host: lanIp),
+        'DATABASE_PUBLIC_URL' => dbUrl(t),
         'HOST' || 'PGHOST' || 'MYSQLHOST' || 'REDISHOST' => '127.0.0.1',
         'PORT' || 'PGPORT' || 'MYSQLPORT' || 'REDISPORT' => '${t.port}',
-        'USER' || 'PGUSER' || 'MYSQLUSER' || 'POSTGRES_USER' => t.dbUser,
+        'USER' || 'PGUSER' || 'MYSQLUSER' || 'POSTGRES_USER' || 'REDISUSER' => t.dbUser,
         'PASSWORD' || 'PGPASSWORD' || 'MYSQLPASSWORD' ||
-        'MYSQL_ROOT_PASSWORD' || 'POSTGRES_PASSWORD' => t.dbPassword,
+        'MYSQL_ROOT_PASSWORD' || 'POSTGRES_PASSWORD' || 'REDISPASSWORD' => t.dbPassword,
         'NAME' || 'DATABASE' || 'PGDATABASE' || 'MYSQLDATABASE' ||
         'POSTGRES_DB' => t.dbName,
         'SQLITE_PATH' => '/root/data/${t.name}/${t.dbName}.db',
@@ -2836,16 +2845,16 @@ class ServiceLink extends StatelessWidget {
           maxLines: 1, overflow: TextOverflow.ellipsis);
     }
     final label = svc.isDatabase
-        ? '${svc.engineLabel} · ${store.lanIp}:${svc.port}/${svc.dbName}'
+        ? '${svc.engineLabel} · 127.0.0.1:${svc.port}/${svc.dbName}'
         : '${store.lanIp}:${store.proxyPort(svc) > 0 ? store.proxyPort(svc) : svc.port}';
     return InkWell(
       onTap: () async {
         if (svc.isDatabase) {
           await Clipboard.setData(
-              ClipboardData(text: store.dbUrl(svc, host: store.lanIp)));
+              ClipboardData(text: store.dbUrl(svc)));
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                content: Text('Database LAN URL copied')));
+                content: Text('Database URL copied')));
           }
         } else {
           try {
@@ -4833,26 +4842,22 @@ class _DbConnectionCardState extends State<DbConnectionCard> {
         row('DATABASE_URL', store.dbUrl(svc)),
       ] else ...[
         row('Host', '127.0.0.1'),
-        row('LAN host', store.lanIp),
         row('Port', '${svc.port}'),
         row('Database', svc.dbName),
         row('User', svc.dbUser),
         row('Password', svc.dbPassword, secret: true),
         row('DATABASE_URL', store.dbUrl(svc), secret: true),
-        row('LAN URL', store.dbUrl(svc, host: store.lanIp), secret: true),
       ],
       Wrap(spacing: 8, runSpacing: 8, children: [
         copyValueButton(context, 'Copy DATABASE_URL', store.dbUrl(svc)),
-        if (!sqlite)
-          copyValueButton(context, 'Copy LAN URL', store.dbUrl(svc, host: store.lanIp)),
         if (!sqlite)
           GhostButton(reveal ? 'Hide password' : 'Reveal password',
               onTap: () => setState(() => reveal = !reveal)),
       ]),
       const Padding(padding: EdgeInsets.only(top: 8),
-        child: Text('Other services on this phone connect with 127.0.0.1. '
-            'The LAN URL reaches this database from another device on your '
-            'Wi-Fi while it is running; treat the password like a secret.',
+        child: Text('This database listens on 127.0.0.1 only, so other '
+            'services on this phone can connect but devices on your '
+            'Wi-Fi cannot. Treat the password like a secret.',
             style: TextStyle(color: muted, fontSize: 12))),
     ]));
   }
